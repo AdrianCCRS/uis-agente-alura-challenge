@@ -1,0 +1,28 @@
+# Uso local (desarrollo):
+#   docker compose build
+#   docker compose run --rm cataloger init
+#   docker compose run --rm cataloger crawl
+#   docker compose run --rm cataloger export
+#
+# El codigo fuente y la configuracion se montan como bind mount para poder
+# iterar sin reconstruir la imagen en cada cambio. Los datos persisten en
+# ./data, fuera del contenedor.
+
+services:
+  cataloger:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: uis-catalog:dev
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      UIS_CONFIG_DIR: /app/config
+      UIS_DATA_DIR: /app/data
+      UIS_DATABASE_URL: sqlite:////app/data/catalog/uis_sources.db
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+      - ./src:/app/src:ro
+    working_dir: /app

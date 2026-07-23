@@ -1,0 +1,140 @@
+# Reglas de clasificacion y extraccion de metadatos por expresiones
+# regulares y palabras clave. No se usa ningun modelo de lenguaje aqui.
+#
+# Todas las claves de texto se comparan en minusculas y sin tildes cuando
+# corresponda (ver normalizer.strip_accents). Los patrones "keywords" son
+# subcadenas; "regex" son expresiones regulares de Python.
+
+# --- Tipo de documento -> tambien determina `categoria` por defecto -------
+document_types:
+  acuerdo:
+    label: Acuerdo
+    category: acuerdo
+    keywords: ["acuerdo"]
+  resolucion:
+    label: Resolución
+    category: resolucion
+    keywords: ["resolucion", "resolución"]
+  circular:
+    label: Circular
+    category: circular
+    keywords: ["circular"]
+  reglamento:
+    label: Reglamento
+    category: reglamento
+    keywords: ["reglamento"]
+  estatuto:
+    label: Estatuto
+    category: estatuto
+    keywords: ["estatuto"]
+  manual:
+    label: Manual
+    category: manual
+    keywords: ["manual"]
+  politica:
+    label: Política
+    category: politica
+    keywords: ["politica", "política"]
+  procedimiento:
+    label: Procedimiento
+    category: procedimiento
+    keywords: ["procedimiento"]
+  guia:
+    label: Guía
+    category: guia
+    keywords: ["guia", "guía"]
+  formato:
+    label: Formato
+    category: formato
+    keywords: ["formato"]
+  calendario:
+    label: Calendario
+    category: calendario
+    keywords: ["calendario"]
+
+# --- Numero y anio del acto administrativo ---------------------------------
+# Se aplican en orden sobre el titulo/texto del enlace. El primer grupo debe
+# capturar el numero, el segundo (si existe) el anio.
+act_number_patterns:
+  - '(?:acuerdo|resoluci[oó]n|circular)\s*(?:n[.°o]*\s*)?(\d{1,5})\s*(?:del?)\s*(\d{4})'
+  - '(?:acuerdo|resoluci[oó]n|circular)\s*(?:n[.°o]*\s*)?(\d{1,5})'
+
+year_pattern: '\b(19|20)\d{2}\b'
+
+# --- Organismo emisor --------------------------------------------------
+issuing_bodies:
+  - label: Consejo Superior
+    keywords: ["consejo superior"]
+  - label: Consejo Académico
+    keywords: ["consejo academico", "consejo académico"]
+  - label: Rectoría
+    keywords: ["rectoria", "rectoría", "rector"]
+  - label: Vicerrectoría Académica
+    keywords: ["vicerrectoria academica", "vicerrectoría académica"]
+  - label: Vicerrectoría Administrativa
+    keywords: ["vicerrectoria administrativa", "vicerrectoría administrativa"]
+
+# --- Sede / regionalizacion ----------------------------------------------
+sedes:
+  - label: Bucaramanga
+    keywords: ["bucaramanga"]
+  - label: Sede regional Barrancabermeja
+    keywords: ["barrancabermeja"]
+  - label: Sede regional Málaga
+    keywords: ["malaga", "málaga"]
+  - label: Sede regional Socorro
+    keywords: ["socorro"]
+  - label: Sedes regionales
+    keywords: ["sede regional", "sedes regionales", "sección regional"]
+
+# --- Poblacion objetivo ---------------------------------------------------
+poblaciones:
+  - label: pregrado
+    keywords: ["pregrado"]
+  - label: posgrado
+    keywords: ["posgrado", "maestria", "maestría", "doctorado", "especializacion", "especialización"]
+  - label: estudiantes
+    keywords: ["estudiante", "estudiantil"]
+  - label: docentes
+    keywords: ["docente", "profesor"]
+  - label: personal_administrativo
+    keywords: ["administrativo", "funcionario", "empleado publico", "empleado público"]
+
+# --- Prioridad automatica preliminar --------------------------------------
+# Se evalua sobre categoria + titulo + url. La primera coincidencia gana;
+# el orden de las listas importa (high > medium > low > default).
+priority_rules:
+  high:
+    - "reglamento"
+    - "estatuto"
+    - "calendario academico"
+    - "calendario académico"
+    - "acuerdo"
+    - "contratacion"
+    - "contratación"
+    - "personal administrativo"
+    - "gobierno universitario"
+    - "integridad"
+    - "manual institucional"
+    - "consejo superior"
+    - "consejo academico"
+    - "consejo académico"
+  medium:
+    - "bienestar"
+    - "movilidad"
+    - "inclusion"
+    - "inclusión"
+    - "seguridad"
+    - "politica"
+    - "política"
+    - "procedimiento"
+  low:
+    - "biblioteca"
+    - "investigacion"
+    - "investigación"
+    - "extension"
+    - "extensión"
+    - "noticia"
+    - "cultura"
+    - "evento"
+  default: medium

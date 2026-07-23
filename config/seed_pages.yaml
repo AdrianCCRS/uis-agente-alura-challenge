@@ -1,0 +1,93 @@
+# Paginas semilla para el rastreo de la Fase 0.
+#
+# Estas son semillas iniciales, no una lista cerrada. Se pueden agregar o
+# desactivar entradas sin tocar el codigo. Campos:
+#
+#   name       -> nombre legible de la semilla (tambien usado con --seed)
+#   url        -> URL de partida
+#   category   -> categoria tematica de la pagina semilla
+#   priority   -> high | medium | low (prioridad preliminar)
+#   max_depth  -> profundidad maxima de enlaces a seguir desde esta semilla
+#   enabled    -> true/false (opcional, por defecto true). Poner en false para
+#                 desactivar una semilla sin borrarla.
+
+seeds:
+  - name: Transparencia UIS
+    slug: transparencia
+    url: https://uis.edu.co/transparencia/
+    category: indice_maestro
+    priority: high
+    max_depth: 1
+    enabled: true
+
+  - name: Reglamentos y manuales
+    slug: reglamentos-manuales
+    url: https://uis.edu.co/reglamentos-manuales/
+    category: normativa
+    priority: high
+    max_depth: 1
+    enabled: true
+
+  - name: Calendarios académicos
+    slug: calendarios
+    url: https://uis.edu.co/uis-admisiones-calendarios-es/
+    category: calendarios
+    priority: high
+    max_depth: 1
+    enabled: true
+
+  - name: Diario Normativo Institucional
+    slug: diario-normativo
+    url: https://uis.edu.co/diario-normativo-institucional/
+    category: actos_administrativos
+    priority: high
+    max_depth: 1
+    enabled: true
+
+  - name: Diario Normativo de Comunicaciones
+    slug: diario-normativo-comunicaciones
+    url: https://comunicaciones.uis.edu.co/category/uis-diario-normativo-es/
+    category: actos_administrativos
+    priority: high
+    max_depth: 2
+    enabled: true
+
+  - name: Políticas institucionales
+    slug: politicas
+    url: https://uis.edu.co/politicas/
+    category: politicas
+    priority: medium
+    max_depth: 1
+    enabled: true
+
+  - name: Mapa institucional de procesos
+    slug: mapa-procesos
+    url: https://www.uis.edu.co/intranet/calidad/mapa.html
+    category: procesos
+    priority: medium
+    max_depth: 1
+    enabled: true
+
+  - name: Portal de estudiantes
+    slug: portal-estudiantes
+    url: https://estudiantes.uis.edu.co/index.html
+    category: tramites_estudiantiles
+    priority: medium
+    max_depth: 1
+    enabled: true
+
+  - name: Dirección de Admisiones y Registro Académico
+    slug: admisiones-registro
+    url: https://uis.edu.co/direccion-de-admisiones-y-registro-academico/
+    category: procesos_estudiantiles
+    priority: medium
+    max_depth: 1
+    enabled: true
+
+  - name: Preguntas frecuentes de Transparencia
+    slug: pqrs-transparencia
+    url: https://uis.edu.co/uis-transparencia-pqrs-es/
+    category: preguntas_frecuentes
+    priority: medium
+    max_depth: 1
+    enabled: true

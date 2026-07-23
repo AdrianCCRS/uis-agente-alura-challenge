@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+htmlcov/
+.coverage
+.coverage.*
+
+# Entornos
+.venv/
+venv/
+.conda/
+
+# Configuracion local
+.env
+
+# Datos persistentes generados por el proyecto (Fase 0)
+data/catalog/*.db
+data/catalog/*.db-journal
+data/downloads/**
+data/exports/**
+data/logs/**
+!data/catalog/.gitkeep
+!data/downloads/.gitkeep
+!data/exports/.gitkeep
+!data/logs/.gitkeep
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Claude Code (configuracion local)
+.claude/

@@ -1,0 +1,20 @@
+# Entorno Conda para desarrollo local de la Fase 0.
+#
+# Uso:
+#   conda env create -f environment.yml
+#   conda activate uis-fase0
+#   python -m uis_catalog init
+#   python -m uis_catalog crawl
+#   python -m uis_catalog export
+#
+# El proyecto se instala en modo editable desde pyproject.toml (incluyendo
+# los extras de desarrollo), asi que pyproject.toml sigue siendo la unica
+# fuente de verdad de las dependencias.
+name: uis-fase0
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - -e .[dev]

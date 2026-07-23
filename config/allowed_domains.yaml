@@ -1,0 +1,51 @@
+# Dominios autorizados para seguir enlaces durante el rastreo.
+#
+# Cualquier dominio que no aparezca en `allowed` se considera NO autorizado:
+# el enlace se registra como referencia (si aplica) pero no se sigue.
+#
+# Si el rastreo descubre un subdominio *.uis.edu.co que no esta en esta lista,
+# se registra en la tabla `request_errors`/log como pendiente de aprobacion y
+# NO se rastrea automaticamente, sin importar cuantas veces aparezca.
+
+allowed:
+  - uis.edu.co
+  - www.uis.edu.co
+  - documentos.uis.edu.co
+  - comunicaciones.uis.edu.co
+  - estudiantes.uis.edu.co
+
+# Patrones de URL (substring, insensible a mayusculas) que nunca se deben
+# seguir, incluso si el dominio esta autorizado. Sirven para excluir
+# secciones especificas como cierres de sesion o paneles administrativos
+# dentro de un dominio permitido.
+excluded_path_patterns:
+  - /wp-login
+  - /wp-admin
+  - /logout
+  - /cerrar-sesion
+  - /signout
+  - /sign-out
+  - /admin/
+  - /panel-admin
+
+# Dominios/servicios externos que nunca se siguen, sin importar el enlace.
+# Se usan para clasificar y descartar explicitamente enlaces salientes
+# frecuentes en las paginas de la UIS.
+excluded_domains:
+  - facebook.com
+  - instagram.com
+  - twitter.com
+  - x.com
+  - youtube.com
+  - linkedin.com
+  - tiktok.com
+  - drive.google.com
+  - docs.google.com
+  - forms.google.com
+  - calendar.google.com
+  - moodle.uis.edu.co
+  - noesis.uis.edu.co
+  - biblioteca.uis.edu.co
+  - catalogobiblioteca.uis.edu.co
+  - sia.uis.edu.co
+  - intranet.uis.edu.co

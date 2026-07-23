@@ -1,0 +1,28 @@
+# Variante de produccion / OCI: usa la imagen ya construida y publicada
+# (ver scripts/build-image.sh y README > "Preparacion para OCI"), sin montar
+# el codigo fuente del equipo local. Solo se persisten datos y configuracion.
+#
+# No contiene OCID, region, namespace, usuario ni token de OCI: esos valores
+# se pasan por variables de entorno o secretos en tiempo de despliegue.
+#
+# Uso local para probar esta variante:
+#   UIS_IMAGE=uis-catalog:0.1.0 docker compose -f compose.production.yaml run --rm cataloger export
+
+services:
+  cataloger:
+    image: ${UIS_IMAGE:-uis-catalog:latest}
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      UIS_CONFIG_DIR: /app/config
+      UIS_DATA_DIR: /app/data
+      UIS_DATABASE_URL: sqlite:////app/data/catalog/uis_sources.db
+    volumes:
+      - uis_data:/app/data
+      - ./config:/app/config:ro
+    restart: "no"
+
+volumes:
+  uis_data:
+    driver: local
