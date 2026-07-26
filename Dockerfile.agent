@@ -1,0 +1,73 @@
+# syntax=docker/dockerfile:1
+
+# Imagen del agente RAG (Fase 1). Separada de Dockerfile (Fase 0) porque
+# trae dependencias mucho mas pesadas (torch/sentence-transformers para
+# embeddings locales, Tesseract/Poppler para OCR de PDFs escaneados) que no
+# tiene sentido cargar en la imagen del crawler.
+
+FROM python:3.12-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+
+COPY pyproject.toml README.md ./
+COPY src ./src
+
+RUN pip install --no-cache-dir ".[agent]"
+
+
+FROM python:3.12-slim AS runtime
+
+LABEL org.opencontainers.image.title="uis-agent" \
+      org.opencontainers.image.description="Fase 1: agente RAG sobre los documentos catalogados de la UIS" \
+      org.opencontainers.image.source="https://uis.edu.co"
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:${PATH}" \
+    UIS_DATA_DIR=/app/data \
+    AGENT_VECTORSTORE_DIR=/app/data/vectorstore \
+    AGENT_DOWNLOADS_DIR=/app/data/downloads \
+    AGENT_EVAL_DIR=/app/data/eval \
+    AGENT_CATALOG_DATABASE_URL=sqlite:////app/data/catalog/uis_sources.db
+
+# tesseract-ocr/tesseract-ocr-spa: OCR de los PDFs escaneados (ver ingest.py).
+# poppler-utils: pdf2image (rasterizar paginas para OCR).
+# curl: healthcheck de la API.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       curl tesseract-ocr tesseract-ocr-spa poppler-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 1000 uisagent \
+    && useradd --uid 1000 --gid uisagent --shell /bin/bash --create-home uisagent
+
+COPY --from=builder /opt/venv /opt/venv
+
+WORKDIR /app
+
+COPY --chown=uisagent:uisagent src ./src
+COPY --chown=uisagent:uisagent pyproject.toml README.md ./
+
+RUN mkdir -p /app/data/vectorstore /app/data/eval \
+    && chown -R uisagent:uisagent /app/data
+
+VOLUME ["/app/data"]
+
+USER uisagent
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+ENTRYPOINT ["uis-agent"]
+CMD ["serve", "--host", "0.0.0.0", "--port", "8000"]

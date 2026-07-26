@@ -23,6 +23,32 @@ services:
       - ./config:/app/config:ro
     restart: "no"
 
+  agent-api:
+    image: ${UIS_AGENT_IMAGE:-uis-agent:latest}
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AGENT_VECTORSTORE_DIR: /app/data/vectorstore
+      AGENT_DOWNLOADS_DIR: /app/data/downloads
+      AGENT_CATALOG_DATABASE_URL: sqlite:////app/data/catalog/uis_sources.db
+    volumes:
+      - uis_data:/app/data
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  agent-ui:
+    image: ${UIS_AGENT_IMAGE:-uis-agent:latest}
+    depends_on:
+      - agent-api
+    environment:
+      AGENT_API_URL: http://agent-api:8000
+    ports:
+      - "8501:8501"
+    entrypoint: ["streamlit", "run", "src/uis_agent/ui/streamlit_app.py", "--server.address=0.0.0.0"]
+    restart: unless-stopped
+
 volumes:
   uis_data:
     driver: local

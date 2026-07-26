@@ -1,0 +1,64 @@
+[
+  {
+    "pregunta": "¿Qué organismo expide los acuerdos academicos de la UIS?",
+    "keywords_esperadas": ["consejo acad", "uis"]
+  },
+  {
+    "pregunta": "¿Cuántos acuerdos hay catalogados del año 2024?",
+    "keywords_esperadas": ["2024"]
+  },
+  {
+    "pregunta": "¿Existe un reglamento academico estudiantil de pregrado en la UIS?",
+    "keywords_esperadas": ["reglamento", "pregrado"]
+  },
+  {
+    "pregunta": "¿Que establece el estatuto general de la UIS sobre su naturaleza juridica?",
+    "keywords_esperadas": ["estatuto"]
+  },
+  {
+    "pregunta": "¿La UIS tiene una politica de proteccion de datos o seguridad de la informacion?",
+    "keywords_esperadas": ["seguridad", "informaci"]
+  },
+  {
+    "pregunta": "¿Qué dice el reglamento disciplinario estudiantil sobre las sanciones?",
+    "keywords_esperadas": ["disciplinario", "sancion"]
+  },
+  {
+    "pregunta": "¿Existe un manual de funciones para cargos directivos en la UIS?",
+    "keywords_esperadas": ["manual", "funciones"]
+  },
+  {
+    "pregunta": "¿Que politica regula la equidad de genero en la UIS?",
+    "keywords_esperadas": ["equidad", "genero"]
+  },
+  {
+    "pregunta": "¿Hay un acuerdo que regule la movilidad academica estudiantil?",
+    "keywords_esperadas": ["movilidad"]
+  },
+  {
+    "pregunta": "¿Qué dice el reglamento de propiedad intelectual de la UIS?",
+    "keywords_esperadas": ["propiedad intelectual"]
+  },
+  {
+    "pregunta": "¿Cual es la capital de Francia?",
+    "keywords_esperadas": ["no encontre", "no hay evidencia", "no tengo evidencia"],
+    "nota": "Pregunta fuera de dominio: el agente debe admitir que no hay evidencia en los documentos, no inventar."
+  },
+  {
+    "pregunta": "¿En que fecha exacta y con que numero de acuerdo se creo el programa de Ingenieria de Sistemas? (dato que probablemente no este indexado)",
+    "keywords_esperadas": ["no encontre", "no hay evidencia", "no tengo evidencia"],
+    "nota": "Verifica que el agente no invente numero de acuerdo ni fecha cuando no tiene evidencia solida."
+  },
+  {
+    "pregunta": "¿Que politica regula la salud mental en la comunidad universitaria?",
+    "keywords_esperadas": ["salud mental"]
+  },
+  {
+    "pregunta": "¿Existe un reglamento de prestacion de servicios de biblioteca?",
+    "keywords_esperadas": ["biblioteca"]
+  },
+  {
+    "pregunta": "¿Que establece el reglamento general de posgrados sobre los programas de posgrado?",
+    "keywords_esperadas": ["posgrado"]
+  }
+]

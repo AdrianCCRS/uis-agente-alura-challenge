@@ -1,0 +1,97 @@
+"""Configuracion del agente RAG via variables de entorno / .env.
+
+Los ajustes propios del pipeline (chunking, rutas, OCR) usan el prefijo
+`AGENT_` para no chocar con las variables `UIS_` de Fase 0. Las variables
+del *proveedor de LLM generativo* (`LLM_PROVIDER`, `GOOGLE_API_KEY`,
+`GEMINI_MODEL`, `GEMINI_TEMPERATURE`, `OPENAI_API_KEY`) se leen sin prefijo,
+tal como se definen en `.env.example`.
+
+Los embeddings NUNCA dependen de este proveedor: se generan localmente
+(`sentence-transformers`, ver `vectorstore.get_embeddings`), sin API key ni
+llamadas de red, independientemente de si el chat usa Gemini u OpenAI.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class AgentSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="AGENT_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,
+    )
+
+    # --- Proveedor de LLM generativo (unico punto de eleccion: ver llm.py) ---
+    # Sin prefijo AGENT_: estas variables se comparten tal cual con el resto
+    # del stack (son las que documenta .env.example y las que usaria
+    # cualquier integracion externa que solo conozca LLM_PROVIDER/GOOGLE_API_KEY).
+    llm_provider: str = Field(default="gemini", validation_alias="LLM_PROVIDER")
+    google_api_key: str = Field(default="", validation_alias="GOOGLE_API_KEY")
+    gemini_model: str = Field(default="gemini-3-flash-preview", validation_alias="GEMINI_MODEL")
+    gemini_temperature: float = Field(default=0.1, ge=0, validation_alias="GEMINI_TEMPERATURE")
+
+    # OpenAI queda disponible como proveedor opcional futuro (NO obligatorio,
+    # NO predeterminado). No se valida su presencia salvo que se seleccione
+    # explicitamente LLM_PROVIDER=openai.
+    openai_api_key: str = Field(default="", validation_alias="OPENAI_API_KEY")
+    openai_chat_model: str = Field(default="gpt-4o-mini", validation_alias="OPENAI_CHAT_MODEL")
+
+    # --- Embeddings locales (sentence-transformers, sin API key) ---
+    embedding_model: str = Field(default="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+
+    chunk_size: int = Field(default=1000, gt=0)
+    chunk_overlap: int = Field(default=150, ge=0)
+    retriever_top_k: int = Field(default=5, gt=0)
+
+    vectorstore_dir: Path = Field(default=Path("data/vectorstore"))
+    downloads_dir: Path = Field(default=Path("data/downloads"))
+    eval_dir: Path = Field(default=Path("data/eval"))
+    catalog_database_url: str = Field(default="sqlite:///data/catalog/uis_sources.db")
+
+    ocr_language: str = Field(default="spa")
+    # Si una pagina extrae menos caracteres que esto con pypdf, se asume
+    # que no tiene texto nativo y se hace fallback a OCR.
+    ocr_min_chars_per_page: int = Field(default=20, ge=0)
+
+    @model_validator(mode="after")
+    def _normalize_provider(self) -> AgentSettings:
+        self.llm_provider = self.llm_provider.strip().lower()
+        return self
+
+    def require_llm_credentials(self) -> None:
+        """Valida la API key del proveedor generativo seleccionado (y solo esa).
+
+        Se llama explicitamente antes de construir el chat model (ver
+        `llm.get_chat_model`), no en la carga de `AgentSettings`: el resto
+        del pipeline (ingesta, embeddings locales, indexado) no requiere
+        ninguna API key y debe poder correr sin ellas.
+        """
+        if self.llm_provider == "gemini" and not self.google_api_key:
+            raise RuntimeError(
+                "LLM_PROVIDER=gemini requiere GOOGLE_API_KEY configurada en .env"
+            )
+        if self.llm_provider == "openai" and not self.openai_api_key:
+            raise RuntimeError(
+                "LLM_PROVIDER=openai requiere OPENAI_API_KEY configurada en .env"
+            )
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.downloads_dir / "manifest.json"
+
+    def ensure_dirs(self) -> None:
+        for path in (self.vectorstore_dir, self.eval_dir):
+            path.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache
+def get_agent_settings() -> AgentSettings:
+    return AgentSettings()

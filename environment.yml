@@ -1,15 +1,18 @@
-# Entorno Conda para desarrollo local de la Fase 0.
+# Entorno Conda para desarrollo local (Fase 0 + Fase 1).
 #
 # Uso:
 #   conda env create -f environment.yml
 #   conda activate uis-fase0
-#   python -m uis_catalog init
-#   python -m uis_catalog crawl
-#   python -m uis_catalog export
+#   python -m uis_catalog init && python -m uis_catalog crawl && python -m uis_catalog export
+#   python -m uis_agent index && python -m uis_agent chat
 #
 # El proyecto se instala en modo editable desde pyproject.toml (incluyendo
-# los extras de desarrollo), asi que pyproject.toml sigue siendo la unica
-# fuente de verdad de las dependencias.
+# los extras de desarrollo y del agente), asi que pyproject.toml sigue
+# siendo la unica fuente de verdad de las dependencias.
+#
+# El extra "agent" (Fase 1) tambien requiere Tesseract y Poppler, que NO son
+# paquetes Python (ver README seccion 16):
+#   sudo apt-get install -y tesseract-ocr tesseract-ocr-spa poppler-utils
 name: uis-fase0
 channels:
   - conda-forge
@@ -17,4 +20,4 @@ dependencies:
   - python=3.12
   - pip
   - pip:
-      - -e .[dev]
+      - -e .[dev,agent]

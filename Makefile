@@ -1,4 +1,4 @@
-.PHONY: help conda-env docker-build docker-init docker-crawl docker-export lint typecheck test check init crawl export report
+.PHONY: help conda-env docker-build docker-init docker-crawl docker-export lint typecheck test check init crawl export report agent-index agent-chat agent-serve agent-evaluate
 
 help:
 	@echo "Objetivos disponibles:"
@@ -11,6 +11,10 @@ help:
 	@echo "  docker-init    Ejecuta 'init' dentro de Docker Compose"
 	@echo "  docker-crawl   Ejecuta 'crawl' dentro de Docker Compose"
 	@echo "  docker-export  Ejecuta 'export' dentro de Docker Compose"
+	@echo "  agent-index    Fase 1: indexa los documentos descargados en Chroma"
+	@echo "  agent-chat     Fase 1: REPL de chat en terminal"
+	@echo "  agent-serve    Fase 1: levanta la API FastAPI del agente"
+	@echo "  agent-evaluate Fase 1: corre el set de preguntas de prueba"
 	@echo "  lint           Ejecuta ruff"
 	@echo "  typecheck      Ejecuta mypy"
 	@echo "  test           Ejecuta pytest con cobertura"
@@ -43,6 +47,18 @@ docker-crawl:
 docker-export:
 	docker compose run --rm cataloger export
 
+agent-index:
+	python -m uis_agent index
+
+agent-chat:
+	python -m uis_agent chat
+
+agent-serve:
+	python -m uis_agent serve
+
+agent-evaluate:
+	python -m uis_agent evaluate
+
 lint:
 	ruff check src tests
 
@@ -50,6 +66,6 @@ typecheck:
 	mypy src
 
 test:
-	pytest --cov=uis_catalog --cov-report=term-missing
+	pytest --cov=uis_catalog --cov=uis_agent --cov-report=term-missing
 
 check: lint typecheck test

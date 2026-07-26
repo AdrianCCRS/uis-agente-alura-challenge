@@ -31,6 +31,12 @@ data/logs/**
 !data/exports/.gitkeep
 !data/logs/.gitkeep
 
+# Datos persistentes generados por el agente (Fase 1)
+data/vectorstore/**
+data/eval/**
+!data/vectorstore/.gitkeep
+!data/eval/.gitkeep
+
 # IDE / OS
 .vscode/
 .idea/

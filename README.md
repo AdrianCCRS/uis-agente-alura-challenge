@@ -1,9 +1,13 @@
-# Catálogo de fuentes administrativas UIS — Fase 0
+# Asistente administrativo UIS — Catálogo (Fase 0) + Agente RAG (Fase 1)
 
-Herramienta de descubrimiento, catalogación, verificación y priorización de
-fuentes administrativas públicas de la Universidad Industrial de Santander
-(UIS), como paso previo a construir un asistente administrativo basado en
-RAG.
+Proyecto en dos fases sobre las fuentes administrativas públicas de la
+Universidad Industrial de Santander (UIS):
+
+- **Fase 0** (secciones 1–14): descubre, cataloga, verifica y prioriza los
+  documentos administrativos públicos de la UIS, sin LLM ni base vectorial.
+- **Fase 1** (secciones 15+): un agente conversacional (LangChain + Gemini)
+  que responde preguntas en lenguaje natural sobre esos mismos documentos,
+  citando la fuente real de cada respuesta.
 
 ## 1. Objetivo y alcance de la Fase 0
 
@@ -34,6 +38,11 @@ El objetivo de esta fase es **exclusivamente**:
   restricciones de acceso.
 - **No** se despliega realmente en OCI: solo se deja documentado cómo
   hacerlo (sección 9).
+
+> Estas exclusiones aplican **solo a la Fase 0**. La Fase 1 (sección 15)
+> añade deliberadamente LangChain, embeddings y una base vectorial sobre los
+> mismos documentos catalogados aquí — es el paso siguiente, no una
+> contradicción de esta lista.
 
 ## 2. Arquitectura
 
@@ -382,3 +391,242 @@ make check        # lint + typecheck + test
 - `robots.txt` se interpreta con el parser estándar de Python
   (`urllib.robotparser`); si un sitio publica un `robots.txt` no estándar,
   se asume permitido por defecto en vez de bloquear el rastreo.
+
+---
+
+# Fase 1: Agente RAG (`src/uis_agent/`)
+
+## 15. Objetivo y arquitectura
+
+Un agente conversacional que responde preguntas en español sobre el
+contenido de los documentos administrativos catalogados en Fase 0
+(acuerdos, reglamentos, estatutos, manuales, políticas), citando siempre la
+fuente real (título, categoría, año, página, url) — nunca inventa artículos,
+fechas ni requisitos que no estén en el texto recuperado.
+
+```
+Documentos (data/downloads/, ~330 PDF de Fase 0)
+        │
+        ▼
+Validación y limpieza (pypdf; detecta paginas sin texto nativo)
+        │
+        ▼
+OCR de respaldo (Tesseract + pdf2image, idioma "spa")
+        │            — el diagnóstico mostró que ~74% de los PDF son
+        │              escaneos sin capa de texto —
+        ▼
+Extracción de texto + metadatos del catálogo
+(uis_catalog.database: categoría, tipo_documento, año, organismo_emisor, url)
+        │
+        ▼
+Fragmentación (RecursiveCharacterTextSplitter, por página)
+        │
+        ▼
+Embeddings LOCALES (sentence-transformers, sin API key ni red)
+        │
+        ▼
+Base vectorial Chroma persistente (data/vectorstore/)
+        │
+        ▼
+Retriever de LangChain (top-k configurable)
+        │
+        ▼
+Agente con herramientas (tool-calling):
+  - buscar_en_documentos   → retriever + metadatos reales para citar
+  - contar_recursos         → conteos/estadísticas del catálogo SQLite
+  - listar_organismos_emisores
+        │
+        ▼
+LLM generativo (proveedor intercambiable, ver llm.py)
+        │
+        ▼
+Respuesta + citas (título/categoría/año/página/url reales)
+        │
+        ▼
+API FastAPI (/chat) ──► UI Streamlit
+```
+
+**Punto clave de diseño**: el LLM generativo (Gemini por defecto) **nunca
+ve los ~300 documentos completos**. Solo recibe la pregunta, el prompt de
+sistema y los fragmentos que el propio modelo decide recuperar invocando
+`buscar_en_documentos`. Las citas de la respuesta se construyen a partir de
+los metadatos reales devueltos por esa herramienta, no las redacta
+libremente el LLM.
+
+**Proveedor de LLM desacoplado** (`llm.py`): es el único módulo del
+proyecto que sabe que existen Gemini/OpenAI. `agent.py`, `tools.py`,
+`api.py` y `evaluate.py` solo conocen `BaseChatModel` de LangChain a través
+de `get_chat_model(settings)`. Cambiar de proveedor es cuestión de la
+variable `LLM_PROVIDER` en `.env`, sin tocar retriever, tools ni endpoints.
+
+**Embeddings independientes del proveedor de chat**: siempre corren
+localmente (`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`,
+CPU, sin API key). Cambiar `LLM_PROVIDER` nunca reindexa ni recalcula
+embeddings.
+
+Módulos principales (`src/uis_agent/`):
+
+| Módulo | Responsabilidad |
+|---|---|
+| `settings.py` | Configuración (`AgentSettings`): proveedor de LLM, chunking, rutas, OCR. |
+| `manifest.py` | Lectura de `data/downloads/manifest.json` (archivo ↔ `resource_id`). |
+| `ingest.py` | Extracción de texto (pypdf + OCR de respaldo), limpieza, fragmentación. |
+| `vectorstore.py` | Embeddings locales + índice Chroma idempotente (`indexed_state.json`). |
+| `llm.py` | **Único punto** que decide el proveedor de chat (Gemini/OpenAI). |
+| `tools.py` | Tools del agente: búsqueda semántica + consultas agregadas al catálogo. |
+| `agent.py` | Loop de tool-calling: pregunta → tools → respuesta con citas reales. |
+| `evaluate.py` | Corre el set de prueba (`tests/agent_eval_questions.json`) y reporta aciertos. |
+| `api.py` | API REST (FastAPI): `POST /chat`, `GET /health`. |
+| `ui/streamlit_app.py` | UI de demo (chat), consume la API — no llama al agente directo. |
+| `cli.py` / `__main__.py` | Typer: `index`, `chat`, `evaluate`, `serve`. |
+
+## 16. Instalación y proveedor de LLM
+
+```bash
+conda activate uis-fase0
+pip install -e ".[agent]"
+
+# Tesseract (OCR) y Poppler (rasterizado de PDF), fuera de pip:
+sudo apt-get install -y tesseract-ocr tesseract-ocr-spa poppler-utils
+```
+
+Variables relevantes en `.env` (ver `.env.example`):
+
+```bash
+LLM_PROVIDER=gemini              # "gemini" (predeterminado) u "openai" (opcional)
+GOOGLE_API_KEY=                  # requerida solo si LLM_PROVIDER=gemini
+GEMINI_MODEL=gemini-3-flash-preview
+GEMINI_TEMPERATURE=0.1
+
+OPENAI_API_KEY=                  # opcional; solo se valida si LLM_PROVIDER=openai
+OPENAI_CHAT_MODEL=gpt-4o-mini
+
+AGENT_EMBEDDING_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+```
+
+La aplicación **solo valida la API key del proveedor seleccionado**
+(`AgentSettings.require_llm_credentials()`): con `LLM_PROVIDER=gemini` no
+hace falta `OPENAI_API_KEY`, y viceversa.
+
+> **Nota sobre versiones**: Gemini 3 (modelos "preview") exige tool-calling
+> con `thought_signature`, soportado solo desde `langchain-google-genai>=4.0`,
+> lo que a su vez requiere `langchain-core>=1.0`. Todo el stack de LangChain
+> del proyecto (`langchain`, `langchain-community`, `langchain-chroma`,
+> `langchain-huggingface`, `langchain-openai`) está fijado en la línea 1.x
+> por este motivo — no es posible usar Gemini 3 con LangChain 0.3.x.
+
+## 17. Uso
+
+```bash
+# 1. Indexar los documentos ya descargados en Fase 0 (una vez; idempotente)
+python -m uis_agent index
+python -m uis_agent index --category reglamento   # solo una categoria
+python -m uis_agent index --force                 # reindexar todo
+
+# 2. Conversar por terminal
+python -m uis_agent chat
+
+# 3. Evaluar contra el set de prueba
+python -m uis_agent evaluate
+
+# 4. Levantar la API + UI
+python -m uis_agent serve                # http://localhost:8000
+streamlit run src/uis_agent/ui/streamlit_app.py   # http://localhost:8501
+```
+
+Con Docker:
+
+```bash
+docker compose build agent-api agent-ui
+docker compose run --rm agent-api uis-agent index
+docker compose up agent-api agent-ui     # API en :8000, UI en :8501
+```
+
+## 18. Ejemplos de preguntas y respuestas reales
+
+Capturado corriendo el agente (`LLM_PROVIDER=gemini`,
+`GEMINI_MODEL=gemini-3-flash-preview`) contra el catálogo indexado.
+
+**Pregunta:** ¿Cuál es la naturaleza jurídica de la UIS según el estatuto general?
+
+**Respuesta:**
+> Según el Estatuto General de la Universidad Industrial de Santander
+> (Acuerdo N.º 166 de 1993), la naturaleza jurídica de la institución se
+> define en su Artículo 2° de la siguiente manera:
+>
+> La Universidad Industrial de Santander es un **ente universitario
+> autónomo**, de **servicio público cultural**, con **régimen especial**,
+> vinculado al Ministerio de Educación.
+>
+> **Fuentes:**
+> - Título: Estatuto General (Acuerdo N.º 166 de 1993)
+> - Categoría/Año: Estatuto / 2025 (Compilación)
+> - URL: https://documentos.uis.edu.co/wp-content/uploads/2025/10/estatuto-general-octubre-2025.pdf
+
+**Pregunta:** ¿Qué organismo expide los acuerdos académicos de la UIS?
+
+**Respuesta:**
+> De acuerdo con la normativa institucional de la Universidad Industrial de
+> Santander (UIS), los acuerdos de carácter académico son expedidos
+> principalmente por el **Consejo Académico**, el cual es la máxima
+> autoridad académica de la institución.
+>
+> A continuación se detallan las competencias de los organismos
+> involucrados en la expedición de acuerdos y normas académicas:
+>
+> - **Consejo Académico:** Es el organismo encargado de decidir sobre el
+>   desarrollo académico de la institución en lo relativo a docencia,
+>   programas académicos, investigación, extensión y bienestar
+>   universitario.
+> - **Consejo Superior:** Como máximo órgano de gobierno, expide acuerdos
+>   que aprueban o modifican los estatutos y reglamentos generales de la
+>   Universidad, tales como el Reglamento Académico Estudiantil, el
+>   Reglamento del Profesor y el Reglamento Único Disciplinario.
+> - **Consejos de Facultad:** Tienen la función de proponer al Consejo
+>   Académico la creación, modificación o supresión de programas
+>   académicos y el calendario de actividades de su respectiva facultad.
+>
+> **Fuentes:**
+> - [Leyes Aplicables a la Institución (Ley 30)](https://uis.edu.co/wp-content/uploads/2022/06/Ley30.pdf), Otros/2022.
+> - [Estatutos UIS - Compilación 2024](https://uis.edu.co/wp-content/uploads/2024/07/ESTATUTOS-UIS-Compilacion-2024.pdf), Estatuto/2024.
+> - [Reglamento General de Posgrados](https://documentos.uis.edu.co/wp-content/uploads/2026/06/reglamento-general-de-posgrados.pdf), Reglamento/2026.
+> - [Reglamento Académico Estudiantil de Pregrado](https://documentos.uis.edu.co/wp-content/uploads/2025/11/reglamento-academico-estudiantil-de-pregrado.pdf), Reglamento/2025.
+
+## 19. Evaluación
+
+`python -m uis_agent evaluate` corre `tests/agent_eval_questions.json`
+(~15 preguntas reales sobre los documentos indexados, incluyendo preguntas
+fuera de dominio para verificar que el agente admite falta de evidencia en
+vez de inventar), espaciando cada pregunta (`delay_seconds`, 15s por
+defecto) y reintentando con backoff ante 429 de la API — necesario porque la
+capa gratuita de Gemini limita solicitudes por minuto. Guarda el progreso
+incrementalmente en `data/eval/resultados.json` (no se pierde si se corta a
+mitad de camino) y al final imprime la tasa de acierto. No es una métrica
+automática tipo RAGAS: es una verificación ligera de regresión para correr
+antes de cada entrega.
+
+## 20. Limitaciones conocidas (Fase 1)
+
+- El indexado con OCR es lento (~74% de los PDF descargados son escaneos):
+  indexar el catálogo completo toma bastante más que solo texto nativo.
+  `--category` permite indexar por partes.
+- El loop de tool-calling es manual (no `AgentExecutor`) por transparencia:
+  no maneja loops complejos de múltiples herramientas encadenadas más allá
+  de `max_tool_rounds` (4 por defecto).
+- `contar_recursos`/`listar_organismos_emisores` son consultas agregadas
+  fijas (sin SQL arbitrario) para evitar inyección; no cubren cualquier
+  pregunta estadística posible sobre el catálogo.
+- La evaluación es un set de prueba manual, no una métrica automática
+  (faithfulness/relevancy) tipo RAGAS.
+- **Cuota/facturación de Gemini**: la capa gratuita de `gemini-3-flash-preview`
+  tiene límites estrictos (pocas solicitudes/minuto y un tope diario) y,
+  además, un proyecto puede quedarse sin **créditos prepago**
+  (`RESOURCE_EXHAUSTED` con mensaje "prepayment credits are depleted") — esto
+  último es un límite de cuenta/facturación en
+  [ai.studio/projects](https://ai.studio/projects), no un error del código.
+  `evaluate.py` espacia las preguntas (`delay_seconds`) y reintenta ante 429
+  con backoff, pero no puede evadir un proyecto sin créditos: en ese caso hay
+  que recargar/activar facturación o usar otra API key. Correr
+  `python -m uis_agent evaluate` completo (~15 preguntas × 2 llamadas) puede
+  no ser viable en la capa gratuita más restrictiva; `--questions` permite
+  apuntar a un set más corto.

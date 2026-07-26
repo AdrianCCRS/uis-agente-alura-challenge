@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "uis-catalog"
 version = "0.1.0"
-description = "Fase 0: catalogo de fuentes administrativas publicas de la UIS (descubrimiento, verificacion y priorizacion, sin RAG)"
+description = "Catalogo de fuentes administrativas publicas de la UIS (Fase 0) y agente RAG que responde preguntas sobre esos documentos (Fase 1)"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 license = { text = "Proprietary" }
@@ -37,9 +37,29 @@ dev = [
   "mypy>=1.10,<2.0",
   "types-PyYAML>=6.0,<7.0",
 ]
+agent = [
+  # Linea 1.x: requerida para Gemini 3.x (thought_signature en tool-calling,
+  # no soportado por langchain-google-genai 2.x/langchain-core 0.3.x).
+  "langchain>=1.0,<2.0",
+  "langchain-google-genai>=4.0,<5.0",
+  "langchain-openai>=1.0,<2.0",
+  "langchain-huggingface>=1.0,<2.0",
+  "sentence-transformers>=3.0,<4.0",
+  "langchain-community>=0.4,<0.5",
+  "langchain-chroma>=1.0,<2.0",
+  "chromadb>=1.0,<2.0",
+  "pypdf>=4.3,<5.0",
+  "cryptography>=42.0",
+  "pytesseract>=0.3,<0.4",
+  "pdf2image>=1.17,<2.0",
+  "fastapi>=0.115,<1.0",
+  "uvicorn[standard]>=0.30,<1.0",
+  "streamlit>=1.38,<2.0",
+]
 
 [project.scripts]
 uis-catalog = "uis_catalog.cli:app"
+uis-agent = "uis_agent.cli:app"
 
 [tool.setuptools.packages.find]
 where = ["src"]

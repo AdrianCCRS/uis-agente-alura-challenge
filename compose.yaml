@@ -3,6 +3,8 @@
 #   docker compose run --rm cataloger init
 #   docker compose run --rm cataloger crawl
 #   docker compose run --rm cataloger export
+#   docker compose run --rm agent-api uis-agent index
+#   docker compose up agent-api agent-ui
 #
 # El codigo fuente y la configuracion se montan como bind mount para poder
 # iterar sin reconstruir la imagen en cada cambio. Los datos persisten en
@@ -26,3 +28,35 @@ services:
       - ./config:/app/config:ro
       - ./src:/app/src:ro
     working_dir: /app
+
+  # Fase 1: agente RAG. Requiere haber corrido `cataloger download` y
+  # `uis-agent index` al menos una vez (ver README).
+  agent-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+    image: uis-agent:dev
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AGENT_VECTORSTORE_DIR: /app/data/vectorstore
+      AGENT_DOWNLOADS_DIR: /app/data/downloads
+      AGENT_CATALOG_DATABASE_URL: sqlite:////app/data/catalog/uis_sources.db
+    volumes:
+      - ./data:/app/data
+      - ./src:/app/src:ro
+    ports:
+      - "8000:8000"
+
+  agent-ui:
+    image: uis-agent:dev
+    depends_on:
+      - agent-api
+    environment:
+      AGENT_API_URL: http://agent-api:8000
+    volumes:
+      - ./src:/app/src:ro
+    ports:
+      - "8501:8501"
+    entrypoint: ["streamlit", "run", "src/uis_agent/ui/streamlit_app.py", "--server.address=0.0.0.0"]

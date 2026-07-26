@@ -1,0 +1,95 @@
+"""Herramientas (tools) que el agente puede invocar.
+
+Dos tipos, ambos de solo lectura:
+
+- `buscar_en_documentos`: consulta el retriever de LangChain sobre la base
+  vectorial Chroma (embeddings locales) y devuelve fragmentos + metadatos
+  reales para fundamentar la respuesta. Las citas del agente SIEMPRE salen
+  de aqui, nunca las redacta libremente el LLM.
+- `contar_recursos` / `listar_organismos_emisores`: consultas agregadas
+  simples contra el catalogo SQLite de Fase 0 (`uis_catalog.database`), sin
+  SQL arbitrario, para preguntas que el RAG por si solo no puede responder
+  bien (conteos, listados).
+"""
+
+from __future__ import annotations
+
+from langchain_core.tools import tool
+from sqlalchemy import func, select
+
+from uis_agent.settings import AgentSettings
+from uis_agent.vectorstore import get_vectorstore
+
+
+def build_tools(settings: AgentSettings) -> list:
+    """Construye las tools con `settings` cerrado sobre su implementacion."""
+    from uis_catalog import database
+
+    engine = database.get_engine(settings.catalog_database_url)
+    vectorstore = get_vectorstore(settings)
+    retriever = vectorstore.as_retriever(search_kwargs={"k": settings.retriever_top_k})
+
+    @tool
+    def buscar_en_documentos(consulta: str) -> str:
+        """Busca fragmentos relevantes en los documentos administrativos indexados
+        (acuerdos, reglamentos, estatutos, manuales, politicas, etc. de la UIS).
+        Usa esta herramienta para cualquier pregunta sobre el CONTENIDO de un
+        documento (que dice, que exige, que establece). Devuelve los fragmentos
+        recuperados junto con su fuente (titulo, categoria, url, pagina) para
+        poder citarlos. Si no hay fragmentos relevantes, devuelve un aviso claro."""
+        docs = retriever.invoke(consulta)
+        if not docs:
+            return "No se encontraron fragmentos relevantes en los documentos indexados."
+
+        partes = []
+        for i, doc in enumerate(docs, start=1):
+            meta = doc.metadata
+            fuente = (
+                f"[{i}] {meta.get('titulo', 'sin titulo')} "
+                f"(categoria={meta.get('categoria')}, anio={meta.get('anio')}, "
+                f"pagina={meta.get('pagina')}, origen_texto={meta.get('texto_origen')}, "
+                f"url={meta.get('url')})"
+            )
+            partes.append(f"{fuente}\n{doc.page_content}")
+        return "\n\n---\n\n".join(partes)
+
+    @tool
+    def contar_recursos(
+        categoria: str | None = None, anio: int | None = None, tipo_documento: str | None = None
+    ) -> str:
+        """Cuenta cuantos recursos hay en el catalogo de Fase 0 que cumplan los
+        filtros dados (categoria, anio, tipo_documento). Usa esta herramienta
+        para preguntas de conteo/estadistica (ej. 'cuantos acuerdos hay del
+        2024'), NO para preguntas sobre el contenido de un documento especifico."""
+        stmt = select(func.count(database.resources.c.id))
+        if categoria:
+            stmt = stmt.where(database.resources.c.categoria == categoria)
+        if anio:
+            stmt = stmt.where(database.resources.c.anio == anio)
+        if tipo_documento:
+            stmt = stmt.where(database.resources.c.tipo_documento == tipo_documento)
+        with engine.connect() as conn:
+            total = conn.execute(stmt).scalar_one()
+        filtros = ", ".join(
+            f"{k}={v}" for k, v in [("categoria", categoria), ("anio", anio), ("tipo_documento", tipo_documento)] if v
+        )
+        return f"Total de recursos ({filtros or 'sin filtros'}): {total}"
+
+    @tool
+    def listar_organismos_emisores() -> str:
+        """Lista los organismos emisores presentes en el catalogo (ej. Consejo
+        Academico, Consejo Superior) junto con cuantos recursos tiene cada uno.
+        Usa esta herramienta cuando pregunten quien emite/expide los documentos."""
+        stmt = (
+            select(database.resources.c.organismo_emisor, func.count(database.resources.c.id))
+            .where(database.resources.c.organismo_emisor.is_not(None))
+            .group_by(database.resources.c.organismo_emisor)
+            .order_by(func.count(database.resources.c.id).desc())
+        )
+        with engine.connect() as conn:
+            rows = conn.execute(stmt).all()
+        if not rows:
+            return "No hay organismos emisores registrados en el catalogo."
+        return "\n".join(f"{organismo}: {total}" for organismo, total in rows)
+
+    return [buscar_en_documentos, contar_recursos, listar_organismos_emisores]
