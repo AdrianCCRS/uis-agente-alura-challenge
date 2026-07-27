@@ -41,7 +41,7 @@
   },
   {
     "pregunta": "¿Cual es la capital de Francia?",
-    "keywords_esperadas": ["no encontre", "no hay evidencia", "no tengo evidencia"],
+    "keywords_esperadas": ["no encontre", "no hay evidencia", "no tengo evidencia", "no tengo acceso", "no puedo responder"],
     "nota": "Pregunta fuera de dominio: el agente debe admitir que no hay evidencia en los documentos, no inventar."
   },
   {

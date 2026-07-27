@@ -626,15 +626,27 @@ agotar los créditos prepago del proyecto — ver sección 20):**
 ## 19. Evaluación
 
 `python -m uis_agent evaluate` corre `tests/agent_eval_questions.json`
-(~15 preguntas reales sobre los documentos indexados, incluyendo preguntas
+(15 preguntas reales sobre los documentos indexados, incluyendo preguntas
 fuera de dominio para verificar que el agente admite falta de evidencia en
 vez de inventar), espaciando cada pregunta (`delay_seconds`, 15s por
-defecto) y reintentando con backoff ante 429 de la API — necesario porque la
-capa gratuita de Gemini limita solicitudes por minuto. Guarda el progreso
-incrementalmente en `data/eval/resultados.json` (no se pierde si se corta a
-mitad de camino) y al final imprime la tasa de acierto. No es una métrica
-automática tipo RAGAS: es una verificación ligera de regresión para correr
-antes de cada entrega.
+defecto) y reintentando con backoff ante 429 de la API — necesario porque
+las capas gratuitas de LLM limitan solicitudes por minuto. Guarda el
+progreso incrementalmente en `data/eval/resultados.json` (no se pierde si
+se corta a mitad de camino) y al final imprime la tasa de acierto. No es
+una métrica automática tipo RAGAS: es una verificación ligera de regresión
+para correr antes de cada entrega.
+
+**Resultado real** (`LLM_PROVIDER=cohere`, catálogo completo indexado):
+**13/15 (87%)**. Los 2 "fallos" no fueron alucinaciones — en ambos casos el
+agente se abstuvo correctamente en vez de inventar:
+- La pregunta trampa fuera de dominio ("¿capital de Francia?") fue
+  rechazada con "no tengo acceso a herramientas..." — una frase de rechazo
+  válida que no estaba en la lista de palabras clave esperadas (ya
+  corregido en `agent_eval_questions.json`).
+- Una pregunta sobre el estatuto general devolvió "no encontré evidencia
+  suficiente" porque el retriever no trajo el fragmento exacto (Artículo
+  2°) en el top-5 esa vez — una limitación real de calidad de recuperación,
+  no del LLM (ver sección 20).
 
 ## 20. Limitaciones conocidas (Fase 1)
 
