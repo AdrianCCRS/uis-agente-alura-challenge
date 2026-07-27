@@ -2,13 +2,13 @@
 
 Los ajustes propios del pipeline (chunking, rutas, OCR) usan el prefijo
 `AGENT_` para no chocar con las variables `UIS_` de Fase 0. Las variables
-del *proveedor de LLM generativo* (`LLM_PROVIDER`, `GOOGLE_API_KEY`,
-`GEMINI_MODEL`, `GEMINI_TEMPERATURE`, `OPENAI_API_KEY`) se leen sin prefijo,
-tal como se definen en `.env.example`.
+del *proveedor de LLM generativo* (`LLM_PROVIDER`, `COHERE_API_KEY`,
+`GOOGLE_API_KEY`, `OPENAI_API_KEY`, etc.) se leen sin prefijo, tal como se
+definen en `.env.example`.
 
 Los embeddings NUNCA dependen de este proveedor: se generan localmente
 (`sentence-transformers`, ver `vectorstore.get_embeddings`), sin API key ni
-llamadas de red, independientemente de si el chat usa Gemini u OpenAI.
+llamadas de red, independientemente de que proveedor genere el chat.
 """
 
 from __future__ import annotations
@@ -32,15 +32,21 @@ class AgentSettings(BaseSettings):
     # --- Proveedor de LLM generativo (unico punto de eleccion: ver llm.py) ---
     # Sin prefijo AGENT_: estas variables se comparten tal cual con el resto
     # del stack (son las que documenta .env.example y las que usaria
-    # cualquier integracion externa que solo conozca LLM_PROVIDER/GOOGLE_API_KEY).
-    llm_provider: str = Field(default="gemini", validation_alias="LLM_PROVIDER")
+    # cualquier integracion externa que solo conozca LLM_PROVIDER/COHERE_API_KEY).
+    llm_provider: str = Field(default="cohere", validation_alias="LLM_PROVIDER")
+    llm_temperature: float = Field(default=0.1, ge=0, validation_alias="LLM_TEMPERATURE")
+
+    # Cohere: predeterminado. Capa gratuita ("trial key") mas generosa que la
+    # de Gemini para este proyecto (ver README > Fase 1 > proveedor de LLM).
+    cohere_api_key: str = Field(default="", validation_alias="COHERE_API_KEY")
+    cohere_model: str = Field(default="command-a-03-2025", validation_alias="COHERE_MODEL")
+
+    # Gemini y OpenAI quedan disponibles como proveedores alternativos (NO
+    # obligatorios, NO predeterminados). No se valida su presencia salvo que
+    # se seleccione explicitamente LLM_PROVIDER=gemini/openai.
     google_api_key: str = Field(default="", validation_alias="GOOGLE_API_KEY")
     gemini_model: str = Field(default="gemini-3-flash-preview", validation_alias="GEMINI_MODEL")
-    gemini_temperature: float = Field(default=0.1, ge=0, validation_alias="GEMINI_TEMPERATURE")
 
-    # OpenAI queda disponible como proveedor opcional futuro (NO obligatorio,
-    # NO predeterminado). No se valida su presencia salvo que se seleccione
-    # explicitamente LLM_PROVIDER=openai.
     openai_api_key: str = Field(default="", validation_alias="OPENAI_API_KEY")
     openai_chat_model: str = Field(default="gpt-4o-mini", validation_alias="OPENAI_CHAT_MODEL")
 
@@ -74,6 +80,10 @@ class AgentSettings(BaseSettings):
         del pipeline (ingesta, embeddings locales, indexado) no requiere
         ninguna API key y debe poder correr sin ellas.
         """
+        if self.llm_provider == "cohere" and not self.cohere_api_key:
+            raise RuntimeError(
+                "LLM_PROVIDER=cohere requiere COHERE_API_KEY configurada en .env"
+            )
         if self.llm_provider == "gemini" and not self.google_api_key:
             raise RuntimeError(
                 "LLM_PROVIDER=gemini requiere GOOGLE_API_KEY configurada en .env"

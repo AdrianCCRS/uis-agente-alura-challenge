@@ -5,9 +5,10 @@ Universidad Industrial de Santander (UIS):
 
 - **Fase 0** (secciones 1–14): descubre, cataloga, verifica y prioriza los
   documentos administrativos públicos de la UIS, sin LLM ni base vectorial.
-- **Fase 1** (secciones 15+): un agente conversacional (LangChain + Gemini)
-  que responde preguntas en lenguaje natural sobre esos mismos documentos,
-  citando la fuente real de cada respuesta.
+- **Fase 1** (secciones 15+): un agente conversacional (LangChain + Cohere,
+  con Gemini/OpenAI como alternativas intercambiables) que responde
+  preguntas en lenguaje natural sobre esos mismos documentos, citando la
+  fuente real de cada respuesta.
 
 ## 1. Objetivo y alcance de la Fase 0
 
@@ -446,7 +447,7 @@ Respuesta + citas (título/categoría/año/página/url reales)
 API FastAPI (/chat) ──► UI Streamlit
 ```
 
-**Punto clave de diseño**: el LLM generativo (Gemini por defecto) **nunca
+**Punto clave de diseño**: el LLM generativo (Cohere por defecto) **nunca
 ve los ~300 documentos completos**. Solo recibe la pregunta, el prompt de
 sistema y los fragmentos que el propio modelo decide recuperar invocando
 `buscar_en_documentos`. Las citas de la respuesta se construyen a partir de
@@ -454,10 +455,13 @@ los metadatos reales devueltos por esa herramienta, no las redacta
 libremente el LLM.
 
 **Proveedor de LLM desacoplado** (`llm.py`): es el único módulo del
-proyecto que sabe que existen Gemini/OpenAI. `agent.py`, `tools.py`,
+proyecto que sabe que existen Cohere/Gemini/OpenAI. `agent.py`, `tools.py`,
 `api.py` y `evaluate.py` solo conocen `BaseChatModel` de LangChain a través
 de `get_chat_model(settings)`. Cambiar de proveedor es cuestión de la
 variable `LLM_PROVIDER` en `.env`, sin tocar retriever, tools ni endpoints.
+Se eligió Cohere como predeterminado por su capa gratuita ("trial key"),
+más generosa que la de Gemini para el volumen de pruebas de este proyecto
+(ver limitaciones, sección 20).
 
 **Embeddings independientes del proveedor de chat**: siempre corren
 localmente (`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`,
@@ -472,7 +476,7 @@ Módulos principales (`src/uis_agent/`):
 | `manifest.py` | Lectura de `data/downloads/manifest.json` (archivo ↔ `resource_id`). |
 | `ingest.py` | Extracción de texto (pypdf + OCR de respaldo), limpieza, fragmentación. |
 | `vectorstore.py` | Embeddings locales + índice Chroma idempotente (`indexed_state.json`). |
-| `llm.py` | **Único punto** que decide el proveedor de chat (Gemini/OpenAI). |
+| `llm.py` | **Único punto** que decide el proveedor de chat (Cohere/Gemini/OpenAI). |
 | `tools.py` | Tools del agente: búsqueda semántica + consultas agregadas al catálogo. |
 | `agent.py` | Loop de tool-calling: pregunta → tools → respuesta con citas reales. |
 | `evaluate.py` | Corre el set de prueba (`tests/agent_eval_questions.json`) y reporta aciertos. |
@@ -493,10 +497,14 @@ sudo apt-get install -y tesseract-ocr tesseract-ocr-spa poppler-utils
 Variables relevantes en `.env` (ver `.env.example`):
 
 ```bash
-LLM_PROVIDER=gemini              # "gemini" (predeterminado) u "openai" (opcional)
+LLM_PROVIDER=cohere              # "cohere" (predeterminado), "gemini" u "openai"
+LLM_TEMPERATURE=0.1
+
+COHERE_API_KEY=                  # requerida solo si LLM_PROVIDER=cohere
+COHERE_MODEL=command-a-03-2025   # se obtiene gratis en dashboard.cohere.com/api-keys
+
 GOOGLE_API_KEY=                  # requerida solo si LLM_PROVIDER=gemini
 GEMINI_MODEL=gemini-3-flash-preview
-GEMINI_TEMPERATURE=0.1
 
 OPENAI_API_KEY=                  # opcional; solo se valida si LLM_PROVIDER=openai
 OPENAI_CHAT_MODEL=gpt-4o-mini
@@ -505,15 +513,24 @@ AGENT_EMBEDDING_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v
 ```
 
 La aplicación **solo valida la API key del proveedor seleccionado**
-(`AgentSettings.require_llm_credentials()`): con `LLM_PROVIDER=gemini` no
-hace falta `OPENAI_API_KEY`, y viceversa.
+(`AgentSettings.require_llm_credentials()`): con `LLM_PROVIDER=cohere` no
+hace falta `GOOGLE_API_KEY` ni `OPENAI_API_KEY`, y así sucesivamente.
 
 > **Nota sobre versiones**: Gemini 3 (modelos "preview") exige tool-calling
 > con `thought_signature`, soportado solo desde `langchain-google-genai>=4.0`,
 > lo que a su vez requiere `langchain-core>=1.0`. Todo el stack de LangChain
 > del proyecto (`langchain`, `langchain-community`, `langchain-chroma`,
-> `langchain-huggingface`, `langchain-openai`) está fijado en la línea 1.x
-> por este motivo — no es posible usar Gemini 3 con LangChain 0.3.x.
+> `langchain-huggingface`, `langchain-openai`, `langchain-cohere`) está
+> fijado en la línea 1.x por este motivo — no es posible usar Gemini 3 con
+> LangChain 0.3.x.
+>
+> **Por qué Cohere es el predeterminado**: durante las pruebas, la capa
+> gratuita de Gemini 3 se topó dos veces con límites reales — primero un
+> tope de 5 solicitudes/minuto, y luego los créditos prepago del proyecto se
+> agotaron por completo (`RESOURCE_EXHAUSTED: prepayment credits are
+> depleted`). La *trial key* de Cohere no tiene ese problema de créditos
+> prepago. Gemini y OpenAI siguen totalmente soportados vía `LLM_PROVIDER`
+> para quien tenga cuota/facturación propia.
 
 ## 17. Uso
 
@@ -544,8 +561,22 @@ docker compose up agent-api agent-ui     # API en :8000, UI en :8501
 
 ## 18. Ejemplos de preguntas y respuestas reales
 
-Capturado corriendo el agente (`LLM_PROVIDER=gemini`,
-`GEMINI_MODEL=gemini-3-flash-preview`) contra el catálogo indexado.
+**Con `LLM_PROVIDER=cohere` (`command-a-03-2025`, proveedor predeterminado):**
+
+**Pregunta:** ¿Qué organismo expide los acuerdos académicos de la UIS?
+
+**Respuesta:**
+> Los acuerdos académicos de la UIS son expedidos por la Rectoría y el
+> Consejo Académico.
+
+*(El agente invocó `listar_organismos_emisores` — selección de herramienta
+correcta para una pregunta de "quién emite". Cohere responde de forma más
+breve y no siempre incluye la sección "Fuentes:" pedida en el prompt de
+sistema, a diferencia de Gemini más abajo — una diferencia real observada
+entre proveedores, no una limitación del pipeline de recuperación.)*
+
+**Con `LLM_PROVIDER=gemini` (`gemini-3-flash-preview`, capturado antes de
+agotar los créditos prepago del proyecto — ver sección 20):**
 
 **Pregunta:** ¿Cuál es la naturaleza jurídica de la UIS según el estatuto general?
 
@@ -618,15 +649,23 @@ antes de cada entrega.
   pregunta estadística posible sobre el catálogo.
 - La evaluación es un set de prueba manual, no una métrica automática
   (faithfulness/relevancy) tipo RAGAS.
-- **Cuota/facturación de Gemini**: la capa gratuita de `gemini-3-flash-preview`
-  tiene límites estrictos (pocas solicitudes/minuto y un tope diario) y,
-  además, un proyecto puede quedarse sin **créditos prepago**
-  (`RESOURCE_EXHAUSTED` con mensaje "prepayment credits are depleted") — esto
-  último es un límite de cuenta/facturación en
+- **Cuota/facturación de Gemini (por qué no es el proveedor predeterminado)**:
+  la capa gratuita de `gemini-3-flash-preview` tiene límites estrictos (5
+  solicitudes/minuto observadas) y, además, un proyecto puede quedarse sin
+  **créditos prepago** (`RESOURCE_EXHAUSTED` con mensaje "prepayment credits
+  are depleted") — esto es un límite de cuenta/facturación en
   [ai.studio/projects](https://ai.studio/projects), no un error del código.
-  `evaluate.py` espacia las preguntas (`delay_seconds`) y reintenta ante 429
-  con backoff, pero no puede evadir un proyecto sin créditos: en ese caso hay
-  que recargar/activar facturación o usar otra API key. Correr
-  `python -m uis_agent evaluate` completo (~15 preguntas × 2 llamadas) puede
-  no ser viable en la capa gratuita más restrictiva; `--questions` permite
-  apuntar a un set más corto.
+  Por esto el proveedor predeterminado se cambió a **Cohere**
+  (`LLM_PROVIDER=cohere`), cuya *trial key* no tiene ese problema de
+  créditos prepago. `evaluate.py` igual espacia las preguntas
+  (`delay_seconds`) y reintenta ante 429 con backoff, independientemente del
+  proveedor — la capa gratuita de Cohere también tiene límites de
+  solicitudes/minuto, solo que más generosos para el volumen de este
+  proyecto. `--questions` permite apuntar a un set más corto si hace falta.
+- **Diferencias de calidad entre proveedores**: Cohere (`command-a-03-2025`)
+  sigue las tools correctamente pero es menos estricto que Gemini 3 con el
+  formato de citas pedido en el system prompt (a veces omite la sección
+  "Fuentes:" aunque sí recuperó evidencia real vía `buscar_en_documentos`).
+  Las citas siempre se basan en metadatos reales de los fragmentos
+  recuperados — lo que varía es si el LLM las reproduce en el formato
+  exacto pedido, no si están disponibles.
