@@ -56,6 +56,15 @@ class AgentSettings(BaseSettings):
     chunk_size: int = Field(default=1000, gt=0)
     chunk_overlap: int = Field(default=150, ge=0)
     retriever_top_k: int = Field(default=5, gt=0)
+    # Distancia L2 maxima (Chroma `similarity_search_with_score`, menor =
+    # mas similar) para aceptar un fragmento como evidencia real. Calibrado
+    # empiricamente con el modelo de embeddings actual: preguntas dentro del
+    # dominio UIS puntuan ~6-8, preguntas fuera de dominio (ej. "quien fue
+    # Simon Bolivar") puntuan ~19-33. Es el guardrail de mas peso del agente:
+    # si nada pasa este umbral, `buscar_en_documentos` NO devuelve
+    # fragmentos y `agent.py` fuerza una respuesta de "sin evidencia" a
+    # nivel de codigo, sin depender de que el LLM decida abstenerse.
+    retriever_max_distance: float = Field(default=12.0, gt=0)
 
     vectorstore_dir: Path = Field(default=Path("data/vectorstore"))
     downloads_dir: Path = Field(default=Path("data/downloads"))

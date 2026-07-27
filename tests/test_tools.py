@@ -20,20 +20,12 @@ class _FakeDocument:
         self.metadata = metadata
 
 
-class _FakeRetriever:
-    def __init__(self, docs: list):
-        self._docs = docs
-
-    def invoke(self, _query: str) -> list:
-        return self._docs
-
-
 class _FakeVectorstore:
-    def __init__(self, docs: list):
-        self._docs = docs
+    def __init__(self, docs_with_scores: list[tuple]):
+        self._docs_with_scores = docs_with_scores
 
-    def as_retriever(self, **_kwargs) -> _FakeRetriever:
-        return _FakeRetriever(self._docs)
+    def similarity_search_with_score(self, _query: str, k: int) -> list[tuple]:
+        return self._docs_with_scores[:k]
 
 
 def _resource(**overrides) -> Resource:
@@ -55,7 +47,7 @@ def _resource(**overrides) -> Resource:
     return Resource(**base)
 
 
-def _build_tools_with_fake_vectorstore(monkeypatch, docs: list | None = None):
+def _build_tools_with_fake_vectorstore(monkeypatch, docs_with_scores: list[tuple] | None = None):
     from uis_agent import tools as tools_mod
     from uis_agent.settings import AgentSettings
 
@@ -64,20 +56,23 @@ def _build_tools_with_fake_vectorstore(monkeypatch, docs: list | None = None):
     database.upsert_resource(engine, _resource())
     database.upsert_resource(engine, _resource(id="s" * 64, anio=2023, organismo_emisor="Consejo Superior"))
 
+    monkeypatch.setattr("uis_catalog.database.get_engine", lambda _url: engine)
     monkeypatch.setattr(
-        "uis_catalog.database.get_engine", lambda _url: engine
+        tools_mod, "get_vectorstore", lambda _settings: _FakeVectorstore(docs_with_scores or [])
     )
-    monkeypatch.setattr(tools_mod, "get_vectorstore", lambda _settings: _FakeVectorstore(docs or []))
 
     settings = AgentSettings(catalog_database_url="sqlite:///:memory:")
-    return tools_mod.build_tools(settings)
+    tracker = tools_mod.RetrievalTracker()
+    tools = tools_mod.build_tools(settings, tracker)
+    return tools, tracker
 
 
 def test_buscar_en_documentos_sin_resultados(monkeypatch):
-    tools = _build_tools_with_fake_vectorstore(monkeypatch, docs=[])
+    tools, tracker = _build_tools_with_fake_vectorstore(monkeypatch, docs_with_scores=[])
     buscar = next(t for t in tools if t.name == "buscar_en_documentos")
     resultado = buscar.invoke({"consulta": "algo"})
     assert "No se encontraron fragmentos" in resultado
+    assert tracker.chunks == []
 
 
 def test_buscar_en_documentos_incluye_fuente_y_contenido(monkeypatch):
@@ -92,15 +87,31 @@ def test_buscar_en_documentos_incluye_fuente_y_contenido(monkeypatch):
             "url": "https://uis.edu.co/x.pdf",
         },
     )
-    tools = _build_tools_with_fake_vectorstore(monkeypatch, docs=[doc])
+    tools, tracker = _build_tools_with_fake_vectorstore(monkeypatch, docs_with_scores=[(doc, 6.0)])
     buscar = next(t for t in tools if t.name == "buscar_en_documentos")
     resultado = buscar.invoke({"consulta": "plazo"})
     assert "Reglamento X" in resultado
     assert "plazo para radicar" in resultado
+    assert tracker.chunks == [doc]
+
+
+def test_buscar_en_documentos_filtra_por_distancia_maxima(monkeypatch):
+    """Fragmentos por encima del umbral de distancia (fuera de dominio) se
+    descartan: la tool debe devolver el aviso de sin evidencia, no texto
+    irrelevante, y no debe registrarlos en el tracker."""
+    doc_lejano = _FakeDocument(
+        "Texto sin relacion con la consulta.",
+        {"titulo": "Documento irrelevante", "categoria": "otro", "pagina": 1, "url": "https://uis.edu.co/z.pdf"},
+    )
+    tools, tracker = _build_tools_with_fake_vectorstore(monkeypatch, docs_with_scores=[(doc_lejano, 25.0)])
+    buscar = next(t for t in tools if t.name == "buscar_en_documentos")
+    resultado = buscar.invoke({"consulta": "quien fue Simon Bolivar"})
+    assert "No se encontraron fragmentos suficientemente relevantes" in resultado
+    assert tracker.chunks == []
 
 
 def test_contar_recursos_sin_filtros(monkeypatch):
-    tools = _build_tools_with_fake_vectorstore(monkeypatch)
+    tools, _tracker = _build_tools_with_fake_vectorstore(monkeypatch)
     contar = next(t for t in tools if t.name == "contar_recursos")
     resultado = contar.invoke({})
     assert "Total de recursos" in resultado
@@ -108,14 +119,14 @@ def test_contar_recursos_sin_filtros(monkeypatch):
 
 
 def test_contar_recursos_filtra_por_anio(monkeypatch):
-    tools = _build_tools_with_fake_vectorstore(monkeypatch)
+    tools, _tracker = _build_tools_with_fake_vectorstore(monkeypatch)
     contar = next(t for t in tools if t.name == "contar_recursos")
     resultado = contar.invoke({"anio": 2024})
     assert resultado.strip().endswith("1")
 
 
 def test_listar_organismos_emisores(monkeypatch):
-    tools = _build_tools_with_fake_vectorstore(monkeypatch)
+    tools, _tracker = _build_tools_with_fake_vectorstore(monkeypatch)
     listar = next(t for t in tools if t.name == "listar_organismos_emisores")
     resultado = listar.invoke({})
     assert "Consejo Academico" in resultado

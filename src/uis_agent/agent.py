@@ -1,27 +1,44 @@
 """Agente RAG: LLM (via llm.get_chat_model) + tools (via tools.build_tools).
 
-El LLM generativo nunca ve los 300 documentos completos ni redacta citas
-libremente: solo recibe la pregunta, el system prompt y los fragmentos que
-el propio LLM decide recuperar invocando `buscar_en_documentos` (que a su
-vez consulta el retriever de Chroma). Las fuentes citadas en la respuesta
-final se derivan de los metadatos reales devueltos por esa tool, no de lo
-que el modelo "recuerde" o invente.
+El LLM generativo nunca ve los ~300 documentos completos ni decide, por si
+solo, si una respuesta esta fundamentada: hay dos guardrails aplicados en
+CODIGO (no solo en el prompt), pensados para que preguntas fuera de dominio
+(ej. "¿quien fue Simon Bolivar?") no puedan colarse aunque el LLM decida no
+seguir las instrucciones del prompt:
+
+1. `buscar_en_documentos` (ver tools.py) filtra por distancia de embedding
+   (`AGENT_RETRIEVER_MAX_DISTANCE`); preguntas fuera de dominio no pasan el
+   filtro y la tool no entrega fragmentos utilizables.
+2. `RagAgent._finalize` es el backstop: si al terminar la conversacion no se
+   registro NINGUNA evidencia real (ni fragmentos que pasaron el filtro, ni
+   una consulta agregada al catalogo via `contar_recursos`/
+   `listar_organismos_emisores`), la respuesta del LLM se DESCARTA por
+   completo y se reemplaza por un rechazo fijo -- sin importar que haya
+   dicho el modelo, incluso si nunca invoco ninguna herramienta.
+
+Las citas tampoco las redacta el LLM: se construyen deterministicamente en
+codigo a partir de los fragmentos que realmente pasaron el filtro de
+relevancia (ver `_build_citations`), con titulo y URL reales.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
+from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from uis_agent.llm import get_chat_model
 from uis_agent.settings import AgentSettings
-from uis_agent.tools import build_tools
+from uis_agent.tools import RetrievalTracker, build_tools
 
 _SYSTEM_PROMPT = """Eres el asistente administrativo de la Universidad Industrial de \
 Santander (UIS). Respondes preguntas sobre acuerdos, reglamentos, estatutos, \
 manuales y politicas institucionales, apoyandote EXCLUSIVAMENTE en la \
-evidencia que recuperes con tus herramientas.
+evidencia que recuperes con tus herramientas. No respondes preguntas de \
+cultura general, historia, geografia u otros temas fuera de la normativa \
+de la UIS, aunque conozcas la respuesta.
 
 Reglas estrictas:
 1. Antes de responder cualquier pregunta sobre el contenido de un documento, \
@@ -31,19 +48,63 @@ Para preguntas de conteo/estadistica usa `contar_recursos` o \
 2. Responde SOLO con lo que este respaldado por los fragmentos recuperados. \
 Nunca inventes fechas, numeros de acuerdo, articulos, plazos ni requisitos \
 que no aparezcan textualmente en la evidencia.
-3. Si la evidencia recuperada no es suficiente para responder con certeza, \
-dilo explicitamente ("No encontre evidencia suficiente en los documentos \
-indexados para responder esto con certeza") en vez de adivinar.
-4. Al final de tu respuesta, incluye una seccion "Fuentes:" listando el \
-titulo, categoria/anio y url de cada fragmento que usaste (tal como \
-aparecen en los resultados de `buscar_en_documentos`, no los inventes).
+3. Si `buscar_en_documentos` indica que no hay fragmentos relevantes, o si \
+la evidencia recuperada no es suficiente para responder con certeza, dilo \
+explicitamente ("No encontre evidencia suficiente en los documentos \
+indexados para responder esto con certeza") en vez de adivinar o de \
+responder con tu conocimiento general.
+4. No escribas tu una seccion de fuentes/citas: el sistema la agrega \
+automaticamente a partir de lo que realmente recuperaste. Concentrate solo \
+en responder con precision.
 5. Responde en espanol, de forma clara y concisa."""
 
+_REFUSAL_MESSAGE = "No encontré evidencia suficiente en los documentos indexados para responder esto con certeza."
 
-@dataclass
-class AgentAnswer:
-    respuesta: str
-    pasos_herramientas: list[dict] = field(default_factory=list)
+_REFUSAL_PATTERNS = (
+    "no encontr",
+    "no tengo evidencia",
+    "no tengo acceso",
+    "no puedo responder",
+    "no hay evidencia",
+    "no dispongo de",
+)
+
+_FUENTES_HEADER_RE = re.compile(r"\n\s*\**fuentes\**\s*:", re.IGNORECASE)
+
+
+def _looks_like_refusal(texto: str) -> bool:
+    lowered = texto.lower()
+    return any(patron in lowered for patron in _REFUSAL_PATTERNS)
+
+
+def _strip_llm_citations(texto: str) -> str:
+    """Quita cualquier seccion de fuentes que el LLM haya escrito por su
+    cuenta (a pesar de la instruccion de no hacerlo): las citas reales las
+    agrega `_build_citations` a partir de los fragmentos realmente usados."""
+    match = _FUENTES_HEADER_RE.search(texto)
+    if match:
+        return texto[: match.start()].rstrip()
+    return texto.rstrip()
+
+
+def _build_citations(chunks: list[Document]) -> str:
+    vistas: set[tuple[object, object]] = set()
+    lineas = ["**Fuentes:**"]
+    for doc in chunks:
+        meta = doc.metadata
+        clave = (meta.get("resource_id"), meta.get("pagina"))
+        if clave in vistas:
+            continue
+        vistas.add(clave)
+        titulo = meta.get("titulo", "sin titulo")
+        url = meta.get("url")
+        categoria = meta.get("categoria")
+        anio = meta.get("anio")
+        pagina = meta.get("pagina")
+        enlace = f"[{titulo}]({url})" if url else titulo
+        detalle = ", ".join(str(v) for v in (categoria, anio) if v)
+        lineas.append(f"- {enlace} ({detalle}), pág. {pagina}" if detalle else f"- {enlace}, pág. {pagina}")
+    return "\n".join(lineas)
 
 
 def _extract_text(content: str | list) -> str:
@@ -61,18 +122,29 @@ def _extract_text(content: str | list) -> str:
     return "".join(partes).strip()
 
 
+@dataclass
+class AgentAnswer:
+    respuesta: str
+    pasos_herramientas: list[dict] = field(default_factory=list)
+
+
+_STATS_TOOLS = {"contar_recursos", "listar_organismos_emisores"}
+
+
 class RagAgent:
     """Loop manual de tool-calling (mas transparente/depurable que AgentExecutor
     para este alcance: pocas tools, una sola vuelta de herramientas típica)."""
 
     def __init__(self, settings: AgentSettings, *, max_tool_rounds: int = 4) -> None:
         self._settings = settings
-        self._tools = build_tools(settings)
+        self._tracker = RetrievalTracker()
+        self._tools = build_tools(settings, self._tracker)
         self._tools_by_name = {t.name: t for t in self._tools}
         self._llm = get_chat_model(settings).bind_tools(self._tools)
         self._max_tool_rounds = max_tool_rounds
 
     def ask(self, pregunta: str) -> AgentAnswer:
+        self._tracker.reset()
         messages: list = [SystemMessage(content=_SYSTEM_PROMPT), HumanMessage(content=pregunta)]
         pasos: list[dict] = []
 
@@ -82,7 +154,7 @@ class RagAgent:
 
             tool_calls = getattr(response, "tool_calls", None) or []
             if not tool_calls:
-                return AgentAnswer(respuesta=_extract_text(response.content), pasos_herramientas=pasos)
+                return self._finalize(_extract_text(response.content), pasos)
 
             for call in tool_calls:
                 tool_fn = self._tools_by_name.get(call["name"])
@@ -95,7 +167,24 @@ class RagAgent:
 
         # Se agotaron las rondas de herramientas: se pide una respuesta final sin mas tools.
         final = self._llm.invoke(messages)
-        return AgentAnswer(respuesta=_extract_text(final.content), pasos_herramientas=pasos)
+        return self._finalize(_extract_text(final.content), pasos)
+
+    def _finalize(self, respuesta: str, pasos: list[dict]) -> AgentAnswer:
+        hay_estadisticas = any(p["herramienta"] in _STATS_TOOLS for p in pasos)
+        fundamentada = bool(self._tracker.chunks) or hay_estadisticas
+
+        if not fundamentada:
+            # Backstop de codigo: sin evidencia real registrada (ni fragmentos
+            # que pasaron el filtro de relevancia, ni una consulta agregada al
+            # catalogo), la respuesta del LLM se descarta por completo --
+            # incluso si nunca invoco ninguna herramienta.
+            return AgentAnswer(respuesta=_REFUSAL_MESSAGE, pasos_herramientas=pasos)
+
+        if self._tracker.chunks and not _looks_like_refusal(respuesta):
+            respuesta = _strip_llm_citations(respuesta)
+            respuesta = f"{respuesta}\n\n{_build_citations(self._tracker.chunks)}"
+
+        return AgentAnswer(respuesta=respuesta, pasos_herramientas=pasos)
 
 
 def build_agent(settings: AgentSettings) -> RagAgent:

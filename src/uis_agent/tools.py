@@ -4,8 +4,13 @@ Dos tipos, ambos de solo lectura:
 
 - `buscar_en_documentos`: consulta el retriever de LangChain sobre la base
   vectorial Chroma (embeddings locales) y devuelve fragmentos + metadatos
-  reales para fundamentar la respuesta. Las citas del agente SIEMPRE salen
-  de aqui, nunca las redacta libremente el LLM.
+  reales para fundamentar la respuesta. Filtra por distancia de embedding
+  (`AGENT_RETRIEVER_MAX_DISTANCE`): fragmentos por debajo de la relevancia
+  minima se descartan, y si ninguno pasa el filtro se devuelve un aviso
+  explicito de "sin evidencia" en vez de fragmentos poco relacionados.
+  Los fragmentos que SI pasan el filtro se registran en `RetrievalTracker`,
+  que `agent.py` usa para construir las citas de forma deterministica (el
+  LLM nunca redacta la lista de fuentes por su cuenta, ver agent.py).
 - `contar_recursos` / `listar_organismos_emisores`: consultas agregadas
   simples contra el catalogo SQLite de Fase 0 (`uis_catalog.database`), sin
   SQL arbitrario, para preguntas que el RAG por si solo no puede responder
@@ -14,20 +19,45 @@ Dos tipos, ambos de solo lectura:
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
+from langchain_core.documents import Document
 from langchain_core.tools import tool
 from sqlalchemy import func, select
 
 from uis_agent.settings import AgentSettings
 from uis_agent.vectorstore import get_vectorstore
 
+SIN_EVIDENCIA_RELEVANTE = (
+    "No se encontraron fragmentos suficientemente relevantes en los documentos "
+    "indexados para esta consulta. No respondas con conocimiento general: indica "
+    "que no hay evidencia suficiente en el catalogo."
+)
 
-def build_tools(settings: AgentSettings) -> list:
-    """Construye las tools con `settings` cerrado sobre su implementacion."""
+
+@dataclass
+class RetrievalTracker:
+    """Registra, por cada llamada a `ask()` del agente, los fragmentos que
+    realmente pasaron el filtro de relevancia. `agent.py` lo usa como fuente
+    unica de verdad para decidir si una respuesta esta fundamentada y para
+    construir la lista de citas -- nunca se confia en que el LLM las escriba
+    bien (ver observaciones sobre Cohere en el README, seccion 20)."""
+
+    chunks: list[Document] = field(default_factory=list)
+
+    def reset(self) -> None:
+        self.chunks.clear()
+
+    def record(self, docs: list[Document]) -> None:
+        self.chunks.extend(docs)
+
+
+def build_tools(settings: AgentSettings, tracker: RetrievalTracker) -> list:
+    """Construye las tools con `settings`/`tracker` cerrados sobre su implementacion."""
     from uis_catalog import database
 
     engine = database.get_engine(settings.catalog_database_url)
     vectorstore = get_vectorstore(settings)
-    retriever = vectorstore.as_retriever(search_kwargs={"k": settings.retriever_top_k})
 
     @tool
     def buscar_en_documentos(consulta: str) -> str:
@@ -36,10 +66,15 @@ def build_tools(settings: AgentSettings) -> list:
         Usa esta herramienta para cualquier pregunta sobre el CONTENIDO de un
         documento (que dice, que exige, que establece). Devuelve los fragmentos
         recuperados junto con su fuente (titulo, categoria, url, pagina) para
-        poder citarlos. Si no hay fragmentos relevantes, devuelve un aviso claro."""
-        docs = retriever.invoke(consulta)
+        poder citarlos. Si no hay fragmentos relevantes, devuelve un aviso claro
+        que se debe respetar: no inventes una respuesta con conocimiento general."""
+        candidatos = vectorstore.similarity_search_with_score(consulta, k=settings.retriever_top_k)
+        docs = [doc for doc, distancia in candidatos if distancia <= settings.retriever_max_distance]
+
         if not docs:
-            return "No se encontraron fragmentos relevantes en los documentos indexados."
+            return SIN_EVIDENCIA_RELEVANTE
+
+        tracker.record(docs)
 
         partes = []
         for i, doc in enumerate(docs, start=1):

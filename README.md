@@ -454,6 +454,39 @@ sistema y los fragmentos que el propio modelo decide recuperar invocando
 los metadatos reales devueltos por esa herramienta, no las redacta
 libremente el LLM.
 
+**Guardrails aplicados en código, no solo en el prompt** (`agent.py`,
+`tools.py`): las instrucciones del system prompt no son suficientes por sí
+solas — un LLM puede ignorarlas. Por eso hay dos capas que no dependen de
+que el modelo "decida" portarse bien:
+
+1. **Filtro de relevancia en la recuperación** (`AGENT_RETRIEVER_MAX_DISTANCE`,
+   por defecto `12.0`): `buscar_en_documentos` descarta fragmentos cuya
+   distancia de embedding supere el umbral. Calibrado empíricamente contra
+   el catálogo real: preguntas dentro del dominio UIS puntúan ~6-8,
+   preguntas fuera de dominio (ej. "¿quién fue Simón Bolívar?") puntúan
+   ~19-33 — separación amplia y consistente.
+2. **Backstop de fundamentación** (`RagAgent._finalize`): si al terminar la
+   conversación no se registró ninguna evidencia real (ni fragmentos que
+   pasaron el filtro, ni una consulta agregada vía `contar_recursos`/
+   `listar_organismos_emisores`), la respuesta del LLM se **descarta por
+   completo** y se reemplaza por un rechazo fijo — incluso si el modelo
+   nunca invocó ninguna herramienta y contestó directamente desde su
+   conocimiento general. Esto es lo que bloquea preguntas como "¿quién fue
+   Simón Bolívar?" con garantía de código, no de buena voluntad del LLM.
+
+Las citas siguen el mismo principio: `_build_citations` las arma
+determinísticamente a partir de los fragmentos que **realmente** pasaron el
+filtro (deduplicados por documento+página, con título y URL reales); si el
+LLM escribe su propia sección "Fuentes:" (ocurre con Cohere, que no siempre
+sigue el formato pedido), el código la descarta y pone la suya. Ningún link
+citado puede ser inventado por el LLM.
+
+Este diseño no es una garantía matemática del 100% (la calidad de lo que el
+LLM *dice* sobre un fragmento correctamente recuperado sigue dependiendo del
+modelo), pero sí garantiza, a nivel de código, que nunca se entrega una
+respuesta sustantiva sin evidencia real detrás, y que las fuentes citadas
+siempre existen de verdad.
+
 **Proveedor de LLM desacoplado** (`llm.py`): es el único módulo del
 proyecto que sabe que existen Cohere/Gemini/OpenAI. `agent.py`, `tools.py`,
 `api.py` y `evaluate.py` solo conocen `BaseChatModel` de LangChain a través
@@ -477,8 +510,8 @@ Módulos principales (`src/uis_agent/`):
 | `ingest.py` | Extracción de texto (pypdf + OCR de respaldo), limpieza, fragmentación. |
 | `vectorstore.py` | Embeddings locales + índice Chroma idempotente (`indexed_state.json`). |
 | `llm.py` | **Único punto** que decide el proveedor de chat (Cohere/Gemini/OpenAI). |
-| `tools.py` | Tools del agente: búsqueda semántica + consultas agregadas al catálogo. |
-| `agent.py` | Loop de tool-calling: pregunta → tools → respuesta con citas reales. |
+| `tools.py` | Tools del agente + `RetrievalTracker`: filtra fragmentos por relevancia y registra los que pasan el filtro. |
+| `agent.py` | Loop de tool-calling + guardrails de código: backstop de fundamentación y citas deterministas. |
 | `evaluate.py` | Corre el set de prueba (`tests/agent_eval_questions.json`) y reporta aciertos. |
 | `api.py` | API REST (FastAPI): `POST /chat`, `GET /health`. |
 | `ui/streamlit_app.py` | UI de demo (chat), consume la API — no llama al agente directo. |
