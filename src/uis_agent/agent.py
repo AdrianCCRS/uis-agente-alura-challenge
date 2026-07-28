@@ -87,10 +87,16 @@ def _strip_llm_citations(texto: str) -> str:
     return texto.rstrip()
 
 
-def _build_citations(chunks: list[Document]) -> str:
+def _build_citations(chunks: list[tuple[Document, float]], *, max_fuentes: int) -> str:
+    """Cita solo los fragmentos MAS relevantes (menor distancia), aunque el
+    LLM haya recibido muchos mas como contexto para maximizar recall: recall
+    alto para responder, precision alta para lo que se cita."""
+    ordenados = sorted(chunks, key=lambda par: par[1])
     vistas: set[tuple[object, object]] = set()
     lineas = ["**Fuentes:**"]
-    for doc in chunks:
+    for doc, _distancia in ordenados:
+        if len(lineas) > max_fuentes:
+            break
         meta = doc.metadata
         clave = (meta.get("resource_id"), meta.get("pagina"))
         if clave in vistas:
@@ -182,7 +188,8 @@ class RagAgent:
 
         if self._tracker.chunks and not _looks_like_refusal(respuesta):
             respuesta = _strip_llm_citations(respuesta)
-            respuesta = f"{respuesta}\n\n{_build_citations(self._tracker.chunks)}"
+            citas = _build_citations(self._tracker.chunks, max_fuentes=self._settings.citation_max_sources)
+            respuesta = f"{respuesta}\n\n{citas}"
 
         return AgentAnswer(respuesta=respuesta, pasos_herramientas=pasos)
 

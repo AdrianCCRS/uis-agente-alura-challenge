@@ -92,7 +92,7 @@ def test_buscar_en_documentos_incluye_fuente_y_contenido(monkeypatch):
     resultado = buscar.invoke({"consulta": "plazo"})
     assert "Reglamento X" in resultado
     assert "plazo para radicar" in resultado
-    assert tracker.chunks == [doc]
+    assert tracker.chunks == [(doc, 6.0)]
 
 
 def test_buscar_en_documentos_filtra_por_distancia_maxima(monkeypatch):

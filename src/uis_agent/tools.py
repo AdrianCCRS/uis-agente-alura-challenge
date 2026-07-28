@@ -38,18 +38,22 @@ SIN_EVIDENCIA_RELEVANTE = (
 @dataclass
 class RetrievalTracker:
     """Registra, por cada llamada a `ask()` del agente, los fragmentos que
-    realmente pasaron el filtro de relevancia. `agent.py` lo usa como fuente
-    unica de verdad para decidir si una respuesta esta fundamentada y para
-    construir la lista de citas -- nunca se confia en que el LLM las escriba
-    bien (ver observaciones sobre Cohere en el README, seccion 20)."""
+    realmente pasaron el filtro de relevancia (con su distancia). `agent.py`
+    lo usa como fuente unica de verdad para decidir si una respuesta esta
+    fundamentada y para construir la lista de citas -- nunca se confia en
+    que el LLM las escriba bien (ver observaciones sobre Cohere en el
+    README, seccion 20). Se guarda la distancia ademas del documento porque
+    el LLM recibe muchos fragmentos para maximizar recall (top_k alto), pero
+    solo se citan los mas relevantes: recall para contexto, precision para
+    citas."""
 
-    chunks: list[Document] = field(default_factory=list)
+    chunks: list[tuple[Document, float]] = field(default_factory=list)
 
     def reset(self) -> None:
         self.chunks.clear()
 
-    def record(self, docs: list[Document]) -> None:
-        self.chunks.extend(docs)
+    def record(self, docs_con_distancia: list[tuple[Document, float]]) -> None:
+        self.chunks.extend(docs_con_distancia)
 
 
 def build_tools(settings: AgentSettings, tracker: RetrievalTracker) -> list:
@@ -69,15 +73,15 @@ def build_tools(settings: AgentSettings, tracker: RetrievalTracker) -> list:
         poder citarlos. Si no hay fragmentos relevantes, devuelve un aviso claro
         que se debe respetar: no inventes una respuesta con conocimiento general."""
         candidatos = vectorstore.similarity_search_with_score(consulta, k=settings.retriever_top_k)
-        docs = [doc for doc, distancia in candidatos if distancia <= settings.retriever_max_distance]
+        relevantes = [(doc, distancia) for doc, distancia in candidatos if distancia <= settings.retriever_max_distance]
 
-        if not docs:
+        if not relevantes:
             return SIN_EVIDENCIA_RELEVANTE
 
-        tracker.record(docs)
+        tracker.record(relevantes)
 
         partes = []
-        for i, doc in enumerate(docs, start=1):
+        for i, (doc, _distancia) in enumerate(relevantes, start=1):
             meta = doc.metadata
             fuente = (
                 f"[{i}] {meta.get('titulo', 'sin titulo')} "

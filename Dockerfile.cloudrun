@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+
+# Imagen para Google Cloud Run: un solo contenedor con FastAPI + Streamlit
+# (ver scripts/cloudrun-entrypoint.sh) y los datos de Fase 0/1 ya
+# construidos (catalogo SQLite + indice Chroma) horneados en la imagen --
+# Cloud Run no tiene volumenes persistentes por defecto, asi que no tiene
+# sentido depender de indexar en tiempo de arranque.
+
+FROM python:3.12-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+
+COPY pyproject.toml README.md ./
+COPY src ./src
+
+RUN pip install --no-cache-dir ".[agent]"
+
+
+FROM python:3.12-slim AS runtime
+
+LABEL org.opencontainers.image.title="uis-agent-cloudrun" \
+      org.opencontainers.image.description="Fase 1: agente RAG UIS, imagen todo-en-uno para Cloud Run"
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:${PATH}" \
+    UIS_DATA_DIR=/app/data \
+    AGENT_VECTORSTORE_DIR=/app/data/vectorstore \
+    AGENT_DOWNLOADS_DIR=/app/data/downloads \
+    AGENT_EVAL_DIR=/app/data/eval \
+    AGENT_CATALOG_DATABASE_URL=sqlite:////app/data/catalog/uis_sources.db
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       curl tesseract-ocr tesseract-ocr-spa poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /opt/venv /opt/venv
+
+WORKDIR /app
+
+COPY src ./src
+COPY pyproject.toml README.md ./
+COPY scripts/cloudrun-entrypoint.sh ./scripts/cloudrun-entrypoint.sh
+RUN chmod +x ./scripts/cloudrun-entrypoint.sh
+
+# Datos ya construidos localmente (ver README, seccion de despliegue):
+# catalogo SQLite (Fase 0) + indice vectorial Chroma (Fase 1, ~330 docs).
+COPY data/catalog/uis_sources.db ./data/catalog/uis_sources.db
+COPY data/vectorstore ./data/vectorstore
+
+EXPOSE 8080
+
+CMD ["./scripts/cloudrun-entrypoint.sh"]

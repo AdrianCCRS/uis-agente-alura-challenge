@@ -55,7 +55,19 @@ class AgentSettings(BaseSettings):
 
     chunk_size: int = Field(default=1000, gt=0)
     chunk_overlap: int = Field(default=150, ge=0)
-    retriever_top_k: int = Field(default=5, gt=0)
+    # Con ~9800 fragmentos indexados, top_k bajo dejaba fuera respuestas
+    # correctas que existian pero rankeaban mas abajo. Caso real: el
+    # fragmento del Estatuto General con el Articulo 2 (naturaleza juridica
+    # de la UIS) contiene la respuesta literal, pero rankeo #31 para una
+    # consulta claramente relevante -- el chunk arranca con boilerplate
+    # legal (fecha, "EL CONSEJO SUPERIOR...") que diluye la similitud antes
+    # de llegar al texto util. Es una limitacion del modelo de embeddings
+    # (paraphrase-multilingual-MiniLM-L12-v2, no optimizado para retrieval)
+    # mas que del pipeline; top_k mas alto es la mitigacion inmediata. Un
+    # modelo dedicado a retrieval (ej. multilingual-e5) probablemente
+    # necesitaria un top_k mucho menor -- queda como mejora futura, ver
+    # limitaciones en el README.
+    retriever_top_k: int = Field(default=30, gt=0)
     # Distancia L2 maxima (Chroma `similarity_search_with_score`, menor =
     # mas similar) para aceptar un fragmento como evidencia real. Calibrado
     # empiricamente con el modelo de embeddings actual: preguntas dentro del
@@ -65,6 +77,12 @@ class AgentSettings(BaseSettings):
     # fragmentos y `agent.py` fuerza una respuesta de "sin evidencia" a
     # nivel de codigo, sin depender de que el LLM decida abstenerse.
     retriever_max_distance: float = Field(default=12.0, gt=0)
+    # Cuantas fuentes distintas citar como maximo por respuesta. Separado de
+    # retriever_top_k a proposito: el LLM recibe hasta top_k fragmentos como
+    # contexto (recall alto, mejor probabilidad de encontrar la respuesta
+    # correcta), pero solo se citan los N mas relevantes por distancia
+    # (precision alta, evita listas de 30 fuentes casi todas irrelevantes).
+    citation_max_sources: int = Field(default=6, gt=0)
 
     vectorstore_dir: Path = Field(default=Path("data/vectorstore"))
     downloads_dir: Path = Field(default=Path("data/downloads"))
