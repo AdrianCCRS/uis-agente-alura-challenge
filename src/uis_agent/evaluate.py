@@ -11,19 +11,17 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 import unicodedata
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from uis_agent.agent import AgentAnswer, RagAgent, build_agent
+from uis_agent.agent import build_agent
 from uis_agent.settings import AgentSettings
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_QUESTIONS_PATH = Path(__file__).resolve().parents[2] / "tests" / "agent_eval_questions.json"
-_RETRY_DELAY_RE = re.compile(r"retry.{0,15}?(\d+(?:\.\d+)?)\s*s", re.IGNORECASE)
 
 
 def _normalize(text: str) -> str:
@@ -62,29 +60,6 @@ def load_questions(path: Path | None = None) -> list[dict]:
         return json.load(fh)
 
 
-def _ask_with_retry(agent: RagAgent, pregunta: str, *, max_retries: int = 3) -> AgentAnswer:
-    """Reintenta ante 429 (rate limit) del proveedor, respetando el
-    `retryDelay` que la API devuelve en el mensaje de error cuando puede
-    extraerse, o un backoff fijo si no."""
-    for attempt in range(max_retries + 1):
-        try:
-            return agent.ask(pregunta)
-        except Exception as exc:  # noqa: BLE001 - errores de proveedor son heterogeneos entre SDKs
-            if attempt == max_retries:
-                raise
-            match = _RETRY_DELAY_RE.search(str(exc))
-            delay = float(match.group(1)) + 2 if match else 15.0 * (attempt + 1)
-            logger.warning(
-                "Fallo al consultar el agente (intento %d/%d), reintentando en %.0fs: %s",
-                attempt + 1,
-                max_retries,
-                delay,
-                exc,
-            )
-            time.sleep(delay)
-    raise RuntimeError("inalcanzable")  # pragma: no cover
-
-
 def run_evaluation(
     settings: AgentSettings, *, questions_path: Path | None = None, delay_seconds: float = 15.0
 ) -> EvalSummary:
@@ -103,7 +78,7 @@ def run_evaluation(
         if idx > 0:
             time.sleep(delay_seconds)
 
-        answer = _ask_with_retry(agent, item["pregunta"])
+        answer = agent.ask_with_retry(item["pregunta"])
         respuesta_normalizada = _normalize(answer.respuesta)
         keywords = item["keywords_esperadas"]
         acierto = any(_normalize(kw) in respuesta_normalizada for kw in keywords)

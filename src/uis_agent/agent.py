@@ -23,7 +23,9 @@ relevancia (ver `_build_citations`), con titulo y URL reales.
 
 from __future__ import annotations
 
+import logging
 import re
+import time
 from dataclasses import dataclass, field
 
 from langchain_core.documents import Document
@@ -32,6 +34,8 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from uis_agent.llm import get_chat_model
 from uis_agent.settings import AgentSettings
 from uis_agent.tools import RetrievalTracker, build_tools
+
+logger = logging.getLogger(__name__)
 
 _SYSTEM_PROMPT = """Eres el asistente administrativo de la Universidad Industrial de \
 Santander (UIS). Respondes preguntas sobre acuerdos, reglamentos, estatutos, \
@@ -70,6 +74,7 @@ _REFUSAL_PATTERNS = (
 )
 
 _FUENTES_HEADER_RE = re.compile(r"\n\s*\**fuentes\**\s*:", re.IGNORECASE)
+_RETRY_DELAY_RE = re.compile(r"retry.{0,15}?(\d+(?:\.\d+)?)\s*s", re.IGNORECASE)
 
 
 def _looks_like_refusal(texto: str) -> bool:
@@ -148,6 +153,31 @@ class RagAgent:
         self._tools_by_name = {t.name: t for t in self._tools}
         self._llm = get_chat_model(settings).bind_tools(self._tools)
         self._max_tool_rounds = max_tool_rounds
+
+    def ask_with_retry(self, pregunta: str, *, max_retries: int = 2) -> AgentAnswer:
+        """Como `ask`, pero reintenta ante errores del proveedor de LLM
+        (rate limit, timeouts, cortes transitorios), respetando el
+        `retryDelay` que la API devuelve en el mensaje de error cuando
+        puede extraerse. Usado por la API HTTP y por `evaluate.py` -- un
+        error de proveedor no debe convertirse en un 500 sin mas contexto
+        ni en perder todo el progreso de una evaluacion larga."""
+        for attempt in range(max_retries + 1):
+            try:
+                return self.ask(pregunta)
+            except Exception as exc:  # noqa: BLE001 - errores de proveedor son heterogeneos entre SDKs
+                if attempt == max_retries:
+                    raise
+                match = _RETRY_DELAY_RE.search(str(exc))
+                delay = float(match.group(1)) + 2 if match else 15.0 * (attempt + 1)
+                logger.warning(
+                    "Fallo al consultar el agente (intento %d/%d), reintentando en %.0fs: %s",
+                    attempt + 1,
+                    max_retries,
+                    delay,
+                    exc,
+                )
+                time.sleep(delay)
+        raise RuntimeError("inalcanzable")  # pragma: no cover
 
     def ask(self, pregunta: str) -> AgentAnswer:
         self._tracker.reset()

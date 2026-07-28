@@ -10,11 +10,11 @@ import streamlit as st
 
 API_URL = os.environ.get("AGENT_API_URL", "http://localhost:8000")
 
-st.set_page_config(page_title="Agente UIS", page_icon="🎓")
+st.set_page_config(page_title="Agente UIS")
 st.title("Agente administrativo UIS")
 st.caption(
     "Responde preguntas sobre acuerdos, reglamentos, estatutos y politicas de la "
-    "Universidad Industrial de Santander, con base en los documentos catalogados en Fase 0."
+    "Universidad Industrial de Santander, citando la fuente real de cada respuesta."
 )
 
 if "historial" not in st.session_state:
@@ -37,6 +37,12 @@ if pregunta:
                 resp = httpx.post(f"{API_URL}/chat", json={"pregunta": pregunta}, timeout=120)
                 resp.raise_for_status()
                 respuesta = resp.json()["respuesta"]
+            except httpx.HTTPStatusError as exc:
+                try:
+                    detalle = exc.response.json().get("detail", str(exc))
+                except ValueError:
+                    detalle = str(exc)
+                respuesta = f"No se pudo obtener respuesta ({exc.response.status_code}): {detalle}"
             except httpx.HTTPError as exc:
                 respuesta = f"Error al consultar la API del agente ({API_URL}): {exc}"
         st.markdown(respuesta)

@@ -49,5 +49,15 @@ def chat(request: ChatRequest) -> ChatResponse:
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    answer = agent.ask(request.pregunta)
+    try:
+        answer = agent.ask_with_retry(request.pregunta)
+    except Exception as exc:  # noqa: BLE001 - errores de proveedor son heterogeneos entre SDKs
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "El proveedor de LLM no respondio tras varios intentos "
+                "(posible limite de solicitudes o corte transitorio). Intenta de nuevo en un momento."
+            ),
+        ) from exc
+
     return ChatResponse(respuesta=answer.respuesta, pasos_herramientas=answer.pasos_herramientas)
